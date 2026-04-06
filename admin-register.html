@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Register Admin</title>
+</head>
+<body style="font-family: sans-serif; max-width: 400px; margin: 50px auto; padding: 20px;">
+    <h2>Register Admin User</h2>
+    <form id="registerForm" style="display: flex; flex-direction: column; gap: 15px;">
+        <input type="email" id="email" value="admin@example.com" readonly style="padding: 10px; background: #eee;">
+        <input type="text" id="username" placeholder="Username" value="admin" style="padding: 10px;">
+        <input type="password" id="password" placeholder="Password" style="padding: 10px;">
+        <button type="submit" style="padding: 10px; background: #007BFF; color: white; border: none; cursor: pointer;">
+            Register
+        </button>
+    </form>
+    <p id="message"></p>
+
+    <script>
+        document.getElementById('registerForm').onsubmit = async (e) => {
+            e.preventDefault();
+            try {
+                const res = await fetch('http://localhost:5000/api/auth/register', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        email: document.getElementById('email').value,
+                        username: document.getElementById('username').value,
+                        password: document.getElementById('password').value
+                    })
+                });
+                const data = await res.json();
+                if (res.ok) {
+                    document.getElementById('message').innerHTML = '<span style="color: green;">Admin created! Go to login page and use the password you just set.</span>';
+                } else {
+                    document.getElementById('message').innerHTML = '<span style="color: red;">' + (data.error || 'Registration failed') + '</span>';
+                }
+            } catch (err) {
+                document.getElementById('message').innerHTML = '<span style="color: red;">' + err.message + '</span>';
+            }
+        };
+    </script>
+</body>
+</html>
