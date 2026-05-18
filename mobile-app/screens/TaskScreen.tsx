@@ -1,13 +1,11 @@
 import React, { useState, useEffect } from 'react';
-import { View, Text, TouchableOpacity, Image, Alert, StyleSheet, SafeAreaView, Dimensions } from 'react-native';
+import { View, Text, TouchableOpacity, Image, Alert, StyleSheet, SafeAreaView, Dimensions, Linking, Platform } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
 import * as Crypto from 'expo-crypto';
 import axios from 'axios';
-import { createClient } from '@supabase/supabase-js';
 import useAuthStore from '../store/useAuthStore';
-import { API_URL, SUPABASE_URL, SUPABASE_ANON_KEY } from '../config';
-
-const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+import { API_URL } from '../config';
+import { supabase } from '../lib/supabase';
 const { width } = Dimensions.get('window');
 
 const AbstractBackground = () => (
@@ -22,9 +20,13 @@ export default function TaskScreen({ route, navigation }: any) {
     const { token } = useAuthStore();
     const [timer, setTimer] = useState(0);
     const [image, setImage] = useState<any>(null);
-    const [answer, setAnswer] = useState('Option A');
+    const [answer, setAnswer] = useState<string | null>(null);
 
     useEffect(() => {
+        // Start server-side task session
+        axios.post(`${API_URL}/api/tasks/${task.id}/start`, {}, { headers: { Authorization: `Bearer ${token}` } })
+            .catch(err => console.error('Session start error:', err));
+
         const interval = setInterval(() => setTimer(t => t + 1), 1000);
         return () => clearInterval(interval);
     }, []);
@@ -42,6 +44,7 @@ export default function TaskScreen({ route, navigation }: any) {
     const submitTask = async () => {
         if (timer < task.required_watch_time) return Alert.alert('Error', 'Watch time not met. Keep watching!');
         if (!image) return Alert.alert('Error', 'Please upload your screenshot proof.');
+        if (task.mcq_question && !answer) return Alert.alert('Error', 'Please select an answer for the question.');
         
         try {
             const hash = await Crypto.digestStringAsync(Crypto.CryptoDigestAlgorithm.SHA256, image.base64);
@@ -61,7 +64,6 @@ export default function TaskScreen({ route, navigation }: any) {
             await axios.post(`${API_URL}/api/tasks/${task.id}/submit`, {
                 screenshot_url: publicUrl,
                 image_hash: hash,
-                time_spent: timer,
                 mcq_answer: answer
             }, { headers: { Authorization: `Bearer ${token}` } });
 
@@ -72,7 +74,8 @@ export default function TaskScreen({ route, navigation }: any) {
         }
     };
 
-    const isReady = timer >= task.required_watch_time && image;
+    const mcqDone = !task.mcq_question || answer !== null;
+    const isReady = timer >= task.required_watch_time && image && mcqDone;
 
     return (
         <SafeAreaView style={styles.container}>
@@ -93,15 +96,43 @@ export default function TaskScreen({ route, navigation }: any) {
                          <Text style={styles.boxValue}>{timer}s</Text>
                          <Text style={styles.boxSubValue}>Req: {task.required_watch_time}s</Text>
                     </View>
-                    <TouchableOpacity 
+                    <TouchableOpacity
                         style={[styles.bentoBox, { backgroundColor: '#D4F6A2', flex: 1, alignItems: 'center', justifyContent: 'center' }]}
-                        onPress={() => Alert.alert('Opening YouTube...')}
+                        onPress={() => {
+                            if (task.video_url) {
+                                Linking.openURL(task.video_url).catch(() => Alert.alert('Error', 'Could not open video link.'));
+                            } else {
+                                Alert.alert('No Video', 'No video URL available for this task.');
+                            }
+                        }}
                         activeOpacity={0.8}
                     >
                          <View style={[styles.circleShape, { backgroundColor: 'rgba(0,0,0,0.1)' }]} />
                          <Text style={[styles.boxValue, { color: '#000', zIndex: 2 }]}>Play{'\n'}Video</Text>
                     </TouchableOpacity>
                 </View>
+
+                {/* MCQ Section */}
+                {task.mcq_question && (
+                    <View style={styles.mcqSection}>
+                        <Text style={styles.mcqQuestion}>{task.mcq_question}</Text>
+                        {(task.mcq_options || []).map((opt: string, i: number) => (
+                            <TouchableOpacity
+                                key={i}
+                                style={[styles.mcqOption, answer === opt && styles.mcqOptionSelected]}
+                                onPress={() => setAnswer(opt)}
+                                activeOpacity={0.85}
+                            >
+                                <View style={[styles.mcqCircle, answer === opt && styles.mcqCircleActive]}>
+                                    <Text style={[styles.mcqCircleTxt, answer === opt && styles.mcqCircleTxtActive]}>
+                                        {String.fromCharCode(65 + i)}
+                                    </Text>
+                                </View>
+                                <Text style={[styles.mcqOptTxt, answer === opt && styles.mcqOptTxtActive]}>{opt}</Text>
+                            </TouchableOpacity>
+                        ))}
+                    </View>
+                )}
 
                 <View style={styles.uploadArea}>
                     {!image ? (
@@ -156,6 +187,17 @@ const styles = StyleSheet.create({
     replaceOverlay: { position: 'absolute', bottom: 10, right: 10, backgroundColor: 'rgba(0,0,0,0.6)', paddingHorizontal: 15, paddingVertical: 8, borderRadius: 12 },
     replaceTxt: { color: '#FFF', fontWeight: 'bold', fontSize: 12 },
     
+    mcqSection: { backgroundColor: 'rgba(255,255,255,0.05)', borderRadius: 24, padding: 20, marginBottom: 15 },
+    mcqQuestion: { color: '#FFF', fontSize: 16, fontWeight: '800', marginBottom: 15 },
+    mcqOption: { flexDirection: 'row', alignItems: 'center', backgroundColor: 'rgba(255,255,255,0.08)', borderRadius: 14, padding: 14, marginBottom: 10, borderWidth: 2, borderColor: 'transparent' },
+    mcqOptionSelected: { backgroundColor: 'rgba(161,244,128,0.15)', borderColor: '#A1F480' },
+    mcqCircle: { width: 32, height: 32, borderRadius: 16, backgroundColor: 'rgba(255,255,255,0.15)', justifyContent: 'center', alignItems: 'center', marginRight: 12 },
+    mcqCircleActive: { backgroundColor: '#A1F480' },
+    mcqCircleTxt: { fontWeight: '900', color: 'rgba(255,255,255,0.5)', fontSize: 13 },
+    mcqCircleTxtActive: { color: '#000' },
+    mcqOptTxt: { color: 'rgba(255,255,255,0.7)', fontSize: 15, fontWeight: '700', flex: 1 },
+    mcqOptTxtActive: { color: '#FFF' },
+
     submitBtn: { height: 75, borderRadius: 24, justifyContent: 'center', alignItems: 'center', marginTop: 'auto' },
     submitTxt: { fontSize: 20, fontWeight: '900', letterSpacing: -0.5 }
 });

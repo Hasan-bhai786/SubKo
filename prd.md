@@ -11,10 +11,11 @@ A fully functional, full-stack platform where users earn points by completing le
 **Compliance Mandate:** The system is explicitly designed for video discovery, promotional viewing, and feedback collection. **It does NOT incentivize, automate, verify, or exchange fake likes, subscriptions, comments, or any artificial engagement manipulation on YouTube or any other platform.** Valid tasks involve watching a video, answering qualitative MCQs, confirming keywords, and providing screenshot proofs.
 
 ### Economy Basics
-*   **Currency:** Points. 1 INR = 1 Point (via Razorpay/Mock Top-up).
-*   **Earning:** Users tap "Start", wait out a server-controlled timer, submit MCQ/Screenshots. Upon Admin review/approval, users earn base rewards (VIP tasks pay 2x).
+*   **Currency:** Points (Coins). 1 INR = 1 Point.
+*   **Earning:** Users tap "Start", wait out a client-side timer, submit MCQ + Screenshot. Upon Admin review/approval, users earn base rewards (VIP tasks pay 2x).
+*   **Top-up:** Users pay via UPI, upload payment screenshot, admin manually credits coins (100 coins default). Mock `/api/topup` endpoint available for development.
 *   **Spending:** Users spend exactly 49 points to request a promotion for their own channel/video.
-*   **Referrals:** Referrers earn a one-time reward ONLY AFTER the referred user completes their first approved task.
+*   **Referrals:** Referrers earn a one-time reward of 50 points ONLY AFTER the referred user completes their first approved task.
 
 ---
 
@@ -23,13 +24,12 @@ A fully functional, full-stack platform where users earn points by completing le
 ### **Monorepo Structure**
 *   `/backend` - Node.js + Express backend running pure JavaScript SQL invocations (avoiding RPCs for strict control).
 *   `/mobile-app` - React Native Expo app utilizing standard components (SafeAreaView, Animated, KeyboardAvoidingView) in a bold Pastel Y2K E-Learning aesthetic.
-*   `/admin-panel` - React.js web admin panel for visually reviewing and executing task approvals.
 *   `/supabase` - PostgreSQL schema.
 
 ### **Core Stack Choices**
-*   **Backend:** Express, JSONWebToken (JWT), BcryptJS (Hashing), Multer & Sharp (Image Processing & Hashing), Rate Limits.
+*   **Backend:** Express, JSONWebToken (JWT), BcryptJS (Hashing), Morgan (Logging), Helmet (Security Headers).
 *   **Database:** Supabase PostgreSQL (Strictly as a SQL database and Storage bucket. **Supabase Auth is EXPLICITLY prohibited** in favor of custom JWT flow).
-*   **Payments:** Razorpay (Production) and Mock (Development).
+*   **Payments:** UPI-based manual payment with admin review (Production) and Mock (Development).
 
 ---
 
@@ -37,17 +37,16 @@ A fully functional, full-stack platform where users earn points by completing le
 *Primary keys will be UUIDs. Dates will be handled securely with PostgreSQL defaults.*
 
 ### Core Tables:
-1.  **`users`**: Handles email, secure hashed password, points, referral tracking, and ban statuses.
-2.  **`admin_users`**: Isolated table for admin accounts and role-based access.
-3.  **`tasks`**: Fields for video URLs, required watch times, MCQs, and VIP flags.
-4.  **`task_sessions`**: Server-side tracking to prevent client-side timer manipulation.
-5.  **`submissions`**: Links users to tasks. Stores screenshot storage paths, calculated hashes (anti-cheat), and validation status.
-6.  **`transactions`**: Immutable ledger of all point credits (earning, buying, referring) and debits (spending).
-7.  **`promotions`**: Platform where users spend 49 points to submit their own content URLs.
-8.  **`referrals`**: Tracks referrer and referred relationships and reward statuses.
-9.  **`abuse_logs`**: System logs for duplicate hashes, multi-device usage, and IP tracking.
-10. **`payment_orders`**: Track Razorpay/Mock payloads and crediting.
-11. **`device_links`**: Logs device IDs across users to catch duplicate accounts.
+1.  **`users`**: Handles email, username, secure hashed password, points, referral tracking, and ban statuses.
+2.  **`tasks`**: Fields for video URLs, required watch times, MCQs, and VIP flags.
+3.  **`task_sessions`**: Server-side tracking to prevent client-side timer manipulation.
+4.  **`submissions`**: Links users to tasks. Stores screenshot storage paths, calculated hashes (anti-cheat), and validation status.
+5.  **`transactions`**: Immutable ledger of all point credits (earning, buying, referring) and debits (spending).
+6.  **`promotions`**: Platform where users spend 49 points to submit their own content URLs with MCQ questions.
+7.  **`referrals`**: Tracks referrer and referred relationships and reward statuses.
+8.  **`logs`**: System logs for duplicate hashes and abuse tracking.
+9.  **`payment_requests`**: Tracks UPI payment proofs, admin review, and crediting statuses.
+10. **`device_links`**: Logs device IDs across users to catch duplicate accounts.
 
 ---
 
@@ -65,36 +64,34 @@ A fully functional, full-stack platform where users earn points by completing le
 ### Task Execution Workflow (Anti-Cheat Focused)
 1.  User selects an active task.
 2.  User triggers `POST /api/tasks/:id/start`. The server immediately creates a `task_session` logging the `started_at` timestamp.
-3.  The mobile app visually counts down, but the actual truth is held on the server.
-4.  User must remain engaged for `required_watch_seconds`.
-5.  Upon submission (`POST /api/submit-task`), the image is sent via Multer.
-6.  `Sharp` normalizes the image, generates a hash, and looks for duplicates in the DB.
-7.  The server verifies `(current_time - started_at) >= required_watch_seconds`.
-8.  The MCQ answer is verified against `mcq_correct_answer`.
-9.  If all checks pass, the submission is logged as `pending`.
+3.  The mobile app visually counts down (cosmetic timer).
+4.  User must wait for `required_watch_time` seconds, answer the MCQ, and upload a screenshot.
+5.  Screenshot is uploaded to Supabase Storage from the mobile app. SHA-256 hash is computed client-side via `expo-crypto`.
+6.  Upon submission (`POST /api/submit-task`), the server verifies `(current_time - started_at) >= required_watch_seconds`.
+7.  The server checks the screenshot hash against existing submissions for duplicates.
+8.  The MCQ answer is verified against the task's `mcq_answer`.
+9.  If all checks pass, the submission is logged as `pending` for admin review.
 
-### Admin Approval Workflow
-1.  Admin logs into the React web panel locally served at `/admin`.
-2.  Filters `pending` submissions.
-3.  Upon `Approve`: Pure Backend JS logic updates points, updates submission status, dynamically logs standard reward ledger transactions.
-4. **Referral Hook:** Automatically audits if the user was referred and if this is their *first* approved task. If both true, immediately triggers a 50🪙 injection to the parent Referrer account.
+### Task Approval Workflow
+1.  Submissions are processed automatically by the backend.
+2.  Upon successful validation: Pure Backend JS logic updates points, updates submission status, dynamically logs standard reward ledger transactions.
+3. **Referral Hook:** Automatically audits if the user was referred and if this is their *first* approved task. If both true, immediately triggers a 50🪙 injection to the parent Referrer account.
 
 ### Wallet & Promotion Workflow
 1.  User checks `Wallet` screen to track all parsed historical transactions seamlessly.
-2.  **Top-up Injection:** Users instantly inject exactly 100🪙 hitting the sandbox `/api/topup` endpoint acting mock Razorpay Webhooks.
-3.  Users spend 49 points in the `Promote` section executing a strict debit check.
-4.  If the Admin later rejects the promotion, the system explicitly **refunds** the 49 points to ensure economy fairness.
+2.  **Top-up (Production):** Users pay via UPI (`8955833538@axl`), upload payment screenshot. Admin reviews and manually credits coins via the admin panel.
+3.  **Top-up (Development):** Mock `/api/topup` endpoint instantly injects 100 coins.
+4.  Users spend 49 points in the `Promote` section executing a strict debit check.
+5.  If the Admin later rejects the promotion, the system explicitly **refunds** the 49 points to ensure economy fairness.
 
 ---
 
 ## 6. Anti-Cheat Matrix
-*   **IP & Rate Limiting:** `express-rate-limit` governs `/register`, `/login`, and `/tasks/start`.
-*   **Device Spoofing:** React Native generates an immutable `device_id` on launch, appended to every header. `device_links` table flags 1-to-Many relationships mapping back to a single device.
-*   **Screenshot Farming:** Duplicate `screenshot_hash` validations instantly block multi-account task spamming and generate `abuse_logs` triggers.
-*   **Timer Manipulation:** Server-side TTL and `started_at` timestamps bypass rooted device time manipulation.
+*   **Screenshot Farming:** SHA-256 hashes are computed client-side via `expo-crypto` and stored in `submissions.image_hash`. Duplicate hashes are flagged for admin review.
+*   **Timer Manipulation:** Server-side `started_at` timestamps in `task_sessions`. Client-side countdown is cosmetic; the server validates elapsed time on submit.
 
 ---
 
 ## 7. Deployment Protocol
-*   **Same Origin Serving:** The `/admin` React build will be statically served directly by the Express Backend router (`app.use(express.static)`). Both the API and the Admin Dashboard will share the identical production domain (`https://production-xyz.com/`).
-*   The Mobile frontend will consume `https://production-xyz.com/api` as its base URL, eliminating complex, multi-domain CORS policies.
+*   **Single Origin Serving:** The mobile app React Native build is statically served by Express at the root (`/`). The admin panel build is served at `/admin`. The API runs at `/api/*`. All share the same production domain.
+*   The Mobile frontend consumes the same domain as its API base URL, eliminating complex, multi-domain CORS policies.

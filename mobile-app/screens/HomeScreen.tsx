@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { View, Text, ScrollView, TouchableOpacity, StyleSheet, ActivityIndicator, SafeAreaView, Platform } from 'react-native';
+import { View, Text, ScrollView, TouchableOpacity, StyleSheet, ActivityIndicator, SafeAreaView, Platform, RefreshControl } from 'react-native';
 import axios from 'axios';
 import useAuthStore from '../store/useAuthStore';
 import { API_URL } from '../config';
@@ -8,27 +8,36 @@ export default function HomeScreen({ navigation }: any) {
     const { token, user } = useAuthStore();
     const [tasks, setTasks] = useState([]);
     const [loading, setLoading] = useState(true);
+    const [error, setError] = useState('');
+
+    const [refreshing, setRefreshing] = useState(false);
 
     useEffect(() => {
         const unsubscribe = navigation.addListener('focus', () => { fetchTasks(); });
         return unsubscribe;
     }, [navigation]);
 
+    const onRefresh = async () => {
+        setRefreshing(true);
+        await fetchTasks();
+        setRefreshing(false);
+    };
+
     const fetchTasks = async () => {
         try {
             setLoading(true);
+            setError('');
             const response = await axios.get(`${API_URL}/api/tasks`, { headers: { Authorization: `Bearer ${token}` }});
             setTasks(response.data);
-        } catch (error) { console.error(error); } finally { setLoading(false); }
+        } catch (error: any) {
+            setError(error.response?.data?.error || 'Failed to load tasks');
+        } finally { setLoading(false); }
     };
 
     return (
         <SafeAreaView style={styles.container}>
             <View style={styles.header}>
                 <Text style={styles.title}>Daily Tasks</Text>
-                <TouchableOpacity onPress={fetchTasks} style={styles.refreshBtn}>
-                    <Text style={styles.refreshIcon}>↻</Text>
-                </TouchableOpacity>
             </View>
 
             {/* Neon Pastel Green Hero Card */}
@@ -40,10 +49,16 @@ export default function HomeScreen({ navigation }: any) {
             </View>
 
             <View style={styles.listContainer}>
-                {loading ? <ActivityIndicator size="large" color="#000000" style={{marginTop: 50}} /> : tasks.length === 0 ? (
+                {error ? (
+                    <Text style={styles.emptyText}>{error}</Text>
+                ) : loading ? <ActivityIndicator size="large" color="#000000" style={{marginTop: 50}} /> : tasks.length === 0 ? (
                     <Text style={styles.emptyText}>No available tasks right now.</Text>
                 ) : (
-                    <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.scrollContent}>
+                    <ScrollView 
+                        showsVerticalScrollIndicator={false} 
+                        contentContainerStyle={styles.scrollContent}
+                        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor="#000000" />}
+                    >
                         {tasks.map((task: any) => (
                             <TouchableOpacity 
                                 key={task.id} 

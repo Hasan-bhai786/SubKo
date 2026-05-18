@@ -37,3 +37,13 @@ Thumbs.db
 
 # Supabase
 .supabase/
+
+# Orchids
+.orchids/
+
+# MCP config (contains secrets)
+.mcp.json
+
+# OpenClaude
+.claude/
+acli.exe

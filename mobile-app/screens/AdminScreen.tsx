@@ -1,12 +1,12 @@
 import React, { useState, useEffect } from 'react';
-import { View, Text, StyleSheet, SafeAreaView, ScrollView, TouchableOpacity, TextInput, Alert, ActivityIndicator, Image } from 'react-native';
+import { View, Text, StyleSheet, SafeAreaView, ScrollView, TouchableOpacity, TextInput, Alert, ActivityIndicator, Linking } from 'react-native';
 import axios from 'axios';
 import useAuthStore from '../store/useAuthStore';
 import { API_URL } from '../config';
 
 export default function AdminScreen({ navigation }: any) {
-    const { token } = useAuthStore();
-    const [tab, setTab] = useState<'submissions' | 'promotions' | 'credit'>('submissions');
+    const { token, logout } = useAuthStore();
+    const [tab, setTab] = useState<'submissions' | 'promotions' | 'payments' | 'credit'>('submissions');
     const [loading, setLoading] = useState(false);
 
     // Submissions
@@ -15,7 +15,11 @@ export default function AdminScreen({ navigation }: any) {
     // Promotions
     const [promotions, setPromotions] = useState<any[]>([]);
 
+    // Payments
+    const [payments, setPayments] = useState<any[]>([]);
+
     // Credit logic
+    const PRESETS = [49, 100, 200, 500, 1000];
     const [query, setQuery] = useState('');
     const [users, setUsers] = useState<any[]>([]);
     const [selectedUser, setSelectedUser] = useState<any>(null);
@@ -25,6 +29,7 @@ export default function AdminScreen({ navigation }: any) {
     useEffect(() => {
         if (tab === 'submissions') fetchSubmissions();
         if (tab === 'promotions') fetchPromotions();
+        if (tab === 'payments') fetchPayments();
     }, [tab]);
 
     const fetchSubmissions = async () => {
@@ -43,6 +48,49 @@ export default function AdminScreen({ navigation }: any) {
             setPromotions(res.data);
         } catch (e: any) { Alert.alert('Error', e.response?.data?.error || e.message); }
         finally { setLoading(false); }
+    };
+
+    const fetchPayments = async () => {
+        setLoading(true);
+        try {
+            const res = await axios.get(`${API_URL}/api/admin/payments/pending`, { headers: { Authorization: `Bearer ${token}` }});
+            setPayments(res.data);
+        } catch (e: any) { Alert.alert('Error', e.response?.data?.error || e.message); }
+        finally { setLoading(false); }
+    };
+
+    const approvePayment = async (id: string) => {
+        try {
+            await axios.post(`${API_URL}/api/admin/payments/${id}/approve`, {}, { headers: { Authorization: `Bearer ${token}` }});
+            setPayments(prev => prev.filter(p => p.id !== id));
+            Alert.alert('Success', 'Payment approved and coins credited!');
+        } catch(e: any) { Alert.alert('Error', e.response?.data?.error || e.message); }
+    };
+
+    const rejectPayment = async (id: string) => {
+        Alert.alert('Reject Payment', 'Are you sure?', [
+            { text: 'Cancel', style: 'cancel' },
+            { text: 'Reject', style: 'destructive', onPress: async () => {
+                try {
+                    await axios.post(`${API_URL}/api/admin/payments/${id}/reject`, {}, { headers: { Authorization: `Bearer ${token}` }});
+                    setPayments(prev => prev.filter(p => p.id !== id));
+                    Alert.alert('Rejected', 'Payment request rejected.');
+                } catch(e: any) { Alert.alert('Error', e.response?.data?.error || e.message); }
+            }},
+        ]);
+    };
+
+    const rejectSubmission = async (id: string) => {
+        Alert.alert('Reject Submission', 'Are you sure?', [
+            { text: 'Cancel', style: 'cancel' },
+            { text: 'Reject', style: 'destructive', onPress: async () => {
+                try {
+                    await axios.post(`${API_URL}/api/admin/submissions/${id}/reject`, {}, { headers: { Authorization: `Bearer ${token}` }});
+                    setSubmissions(prev => prev.filter(s => s.id !== id));
+                    Alert.alert('Rejected', 'Submission rejected.');
+                } catch(e: any) { Alert.alert('Error', e.response?.data?.error || e.message); }
+            }},
+        ]);
     };
 
     const approveSubmission = async (id: string) => {
@@ -100,7 +148,12 @@ export default function AdminScreen({ navigation }: any) {
     return (
         <SafeAreaView style={styles.container}>
             <View style={styles.header}>
-                <TouchableOpacity onPress={() => navigation.goBack()} style={styles.backBtn}><Text style={styles.backTxt}>Back</Text></TouchableOpacity>
+                <TouchableOpacity onPress={() => {
+                    Alert.alert('Logout', 'Are you sure?', [
+                        { text: 'Cancel', style: 'cancel' },
+                        { text: 'Logout', style: 'destructive', onPress: () => logout() },
+                    ]);
+                }} style={styles.backBtn}><Text style={styles.backTxt}>Logout</Text></TouchableOpacity>
                 <Text style={styles.title}>Admin Panel</Text>
             </View>
 
@@ -110,6 +163,9 @@ export default function AdminScreen({ navigation }: any) {
                 </TouchableOpacity>
                 <TouchableOpacity onPress={() => setTab('promotions')} style={[styles.tab, tab === 'promotions' && styles.tabActive]}>
                     <Text style={[styles.tabTxt, tab === 'promotions' && styles.tabTxtActive]}>Promos</Text>
+                </TouchableOpacity>
+                <TouchableOpacity onPress={() => setTab('payments')} style={[styles.tab, tab === 'payments' && styles.tabActive]}>
+                    <Text style={[styles.tabTxt, tab === 'payments' && styles.tabTxtActive]}>Payments</Text>
                 </TouchableOpacity>
                 <TouchableOpacity onPress={() => setTab('credit')} style={[styles.tab, tab === 'credit' && styles.tabActive]}>
                     <Text style={[styles.tabTxt, tab === 'credit' && styles.tabTxtActive]}>Credit</Text>
@@ -127,12 +183,18 @@ export default function AdminScreen({ navigation }: any) {
                             <View key={sub.id} style={styles.card}>
                                 <Text style={styles.cardTitle}>Task: {sub.tasks?.title || sub.task_id}</Text>
                                 <Text style={styles.cardSub}>User: {sub.users?.username || sub.user_id}</Text>
-                                <TouchableOpacity onPress={() => window.open(sub.screenshot_url)} style={styles.linkBtn}>
+                                {sub.image_hash ? <Text style={styles.hashText}>Hash: {sub.image_hash.substring(0, 24)}...</Text> : null}
+                                <TouchableOpacity onPress={() => Linking.openURL(sub.screenshot_url).catch(() => Alert.alert('Error', 'Could not open screenshot.'))} style={styles.linkBtn}>
                                     <Text style={styles.linkTxt}>View Screenshot 📸</Text>
                                 </TouchableOpacity>
-                                <TouchableOpacity style={styles.approveBtn} onPress={() => approveSubmission(sub.id)}>
-                                    <Text style={styles.btnTxt}>✓ Approve Task</Text>
-                                </TouchableOpacity>
+                                <View style={{ flexDirection: 'row', gap: 10, marginTop: 15 }}>
+                                    <TouchableOpacity style={[styles.approveBtn, {flex: 1}]} onPress={() => approveSubmission(sub.id)}>
+                                        <Text style={styles.btnTxt}>✓ Approve</Text>
+                                    </TouchableOpacity>
+                                    <TouchableOpacity style={[styles.rejectBtn, {flex: 1}]} onPress={() => rejectSubmission(sub.id)}>
+                                        <Text style={styles.btnTxt}>✗ Reject</Text>
+                                    </TouchableOpacity>
+                                </View>
                             </View>
                         ))}
                     </>
@@ -163,6 +225,42 @@ export default function AdminScreen({ navigation }: any) {
                                     </TouchableOpacity>
                                     <TouchableOpacity style={[styles.rejectBtn, {flex: 1}]} onPress={() => rejectPromotion(promo.id)}>
                                         <Text style={styles.btnTxt}>✗ Reject (Refund 49)</Text>
+                                    </TouchableOpacity>
+                                </View>
+                            </View>
+                        ))}
+                    </>
+                )}
+
+                {/* PAYMENTS TAB */}
+                {tab === 'payments' && !loading && (
+                    <>
+                        {payments.length === 0 ? <Text style={styles.empty}>No pending payments.</Text> : null}
+                        {payments.map(payment => (
+                            <View key={payment.id} style={styles.card}>
+                                <Text style={styles.cardTitle}>Payment Request</Text>
+                                <Text style={styles.cardSub}>User: @{payment.users?.username}</Text>
+                                <Text style={styles.cardSub}>Email: {payment.users?.email}</Text>
+                                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, marginTop: 8, marginBottom: 8 }}>
+                                    <View style={styles.amountBadge}>
+                                        <Text style={styles.amountText}>{payment.amount} pts</Text>
+                                    </View>
+                                    <Text style={styles.cardSub}>Submitted: {new Date(payment.created_at).toLocaleDateString()}</Text>
+                                </View>
+                                {payment.utr_number ? (
+                                    <Text style={styles.cardSub}>UTR: {payment.utr_number}</Text>
+                                ) : null}
+                                {payment.screenshot_url ? (
+                                    <TouchableOpacity onPress={() => Linking.openURL(payment.screenshot_url).catch(() => Alert.alert('Error', 'Could not open screenshot.'))} style={styles.linkBtn}>
+                                        <Text style={styles.linkTxt}>View Payment Screenshot</Text>
+                                    </TouchableOpacity>
+                                ) : null}
+                                <View style={{ flexDirection: 'row', gap: 10, marginTop: 15 }}>
+                                    <TouchableOpacity style={[styles.approveBtn, {flex: 1}]} onPress={() => approvePayment(payment.id)}>
+                                        <Text style={styles.btnTxt}>Approve</Text>
+                                    </TouchableOpacity>
+                                    <TouchableOpacity style={[styles.rejectBtn, {flex: 1}]} onPress={() => rejectPayment(payment.id)}>
+                                        <Text style={styles.btnTxt}>Reject</Text>
                                     </TouchableOpacity>
                                 </View>
                             </View>
@@ -207,13 +305,20 @@ export default function AdminScreen({ navigation }: any) {
                                     <Text style={styles.points}>{selectedUser.points} 🪙</Text>
                                 </View>
 
-                                <TextInput 
-                                    style={styles.input} 
-                                    placeholder="Amount (e.g. 100)" 
-                                    keyboardType="numeric" 
-                                    value={amount} 
-                                    onChangeText={setAmount} 
+                                <TextInput
+                                    style={styles.input}
+                                    placeholder="Amount (e.g. 100)"
+                                    keyboardType="numeric"
+                                    value={amount}
+                                    onChangeText={setAmount}
                                 />
+                                <View style={styles.presetsRow}>
+                                    {PRESETS.map(p => (
+                                        <TouchableOpacity key={p} style={styles.presetBtn} onPress={() => setAmount(String(p))}>
+                                            <Text style={styles.presetTxt}>+{p}</Text>
+                                        </TouchableOpacity>
+                                    ))}
+                                </View>
                                 <TextInput 
                                     style={styles.input} 
                                     placeholder="Note" 
@@ -264,6 +369,8 @@ const styles = StyleSheet.create({
     mcqOpt: { padding: 8, backgroundColor: '#FFF', borderRadius: 8, marginBottom: 5, borderWidth: 1, borderColor: '#EEE' },
     mcqOptCorrect: { backgroundColor: '#EDFCE5', borderColor: '#A1F480', fontWeight: 'bold', color: '#1a7a00' },
 
+    hashText: { color: '#999', fontSize: 11, fontFamily: Platform.OS === 'web' ? 'monospace' : 'monospace', marginBottom: 8 },
+
     linkBtn: { padding: 10, backgroundColor: '#EDE9FF', borderRadius: 8, marginTop: 10, alignItems: 'center' },
     linkTxt: { color: '#8B75F3', fontWeight: 'bold' },
 
@@ -278,5 +385,10 @@ const styles = StyleSheet.create({
     username: { fontWeight: '900', fontSize: 16 },
     email: { color: '#666', fontSize: 12 },
     points: { fontWeight: '900', fontSize: 18, color: '#8B75F3' },
-    selectedBox: { backgroundColor: '#F5F0FF', padding: 15, borderRadius: 12, borderWidth: 1, borderColor: '#D4C6FF' }
+    selectedBox: { backgroundColor: '#F5F0FF', padding: 15, borderRadius: 12, borderWidth: 1, borderColor: '#D4C6FF' },
+    amountBadge: { backgroundColor: '#8B75F3', paddingVertical: 6, paddingHorizontal: 14, borderRadius: 12 },
+    amountText: { color: '#FFF', fontWeight: '900', fontSize: 18 },
+    presetsRow: { flexDirection: 'row', gap: 8, marginBottom: 10 },
+    presetBtn: { paddingVertical: 8, paddingHorizontal: 14, borderRadius: 12, backgroundColor: 'rgba(139,117,243,0.12)', borderWidth: 1, borderColor: 'rgba(139,117,243,0.25)' },
+    presetTxt: { fontWeight: '800', color: '#8B75F3', fontSize: 13 }
 });

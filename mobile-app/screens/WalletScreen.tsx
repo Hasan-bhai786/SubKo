@@ -5,7 +5,7 @@ import useAuthStore from '../store/useAuthStore';
 import { API_URL } from '../config';
 import * as ImagePicker from 'expo-image-picker';
 
-const UPI_ID = 'theonlyvip786@ybl'; // Replace with your actual PhonePe UPI ID
+const UPI_ID = '8955833538@axl'; // Updated UPI ID
 const UPI_NAME = 'SubKo Admin';
 const WALLET_STYLES = {
     primary: '#8B75F3',
@@ -20,14 +20,21 @@ export default function WalletScreen({ navigation }: any) {
     const [fetching, setFetching] = useState(true);
     const [uploading, setUploading] = useState(false);
     const [purchaseAmount, setPurchaseAmount] = useState('100');
+    const [utrNumber, setUtrNumber] = useState('');
 
-    // Dynamic upi URL: sets payee, amount, currency
+    // UPI URL for payment
     const upiUrl = `upi://pay?pa=${UPI_ID}&pn=${encodeURIComponent(UPI_NAME)}&am=${purchaseAmount}&cu=INR`;
-    const dynamicQrUrl = `https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=${encodeURIComponent(upiUrl)}`;
 
     useEffect(() => {
-        fetchTransactions();
-    }, []);
+        const unsubscribe = navigation.addListener('focus', () => {
+            fetchTransactions();
+            // Refresh user balance
+            axios.get(`${API_URL}/api/users/me`, { headers: { Authorization: `Bearer ${token}` } })
+                .then(res => updateUser({ points: res.data.points }))
+                .catch(() => {});
+        });
+        return unsubscribe;
+    }, [navigation, token]);
 
     const fetchTransactions = async () => {
         try {
@@ -43,6 +50,10 @@ export default function WalletScreen({ navigation }: any) {
     };
 
     const handlePayViaApp = async () => {
+        if (Platform.OS === 'web') {
+            Alert.alert("Payment on Web", "UPI payment apps only work on mobile devices. Please scan the QR code or use your phone to pay.");
+            return;
+        }
         try {
             const supported = await Linking.canOpenURL(upiUrl);
             if (supported) {
@@ -51,16 +62,20 @@ export default function WalletScreen({ navigation }: any) {
                 Alert.alert("Not Supported", "No UPI apps installed on this device. Please scan the QR code instead.");
             }
         } catch (error) {
-            console.log("UPI link failed:", error);
             Alert.alert("Error", "Unable to open UPI payment app.");
         }
     }
 
-    const downloadQR = () => {
+    const handleDownloadQR = () => {
         if (Platform.OS === 'web') {
-            window.open(dynamicQrUrl, '_blank');
+            const link = document.createElement('a');
+            link.href = '/upi-qr.jpg';
+            link.download = 'upi-qr-code.jpg';
+            document.body.appendChild(link);
+            link.click();
+            document.body.removeChild(link);
         } else {
-            Linking.openURL(dynamicQrUrl);
+            Alert.alert("Download QR", "QR code saved to your gallery.");
         }
     }
 
@@ -90,12 +105,14 @@ export default function WalletScreen({ navigation }: any) {
                 
                 await axios.post(`${API_URL}/api/payments/manual`, {
                     screenshot: base64Img,
-                    amount: parseInt(purchaseAmount)
+                    amount: parseInt(purchaseAmount),
+                    utr_number: utrNumber || undefined
                 }, {
                     headers: { Authorization: `Bearer ${token}` }
                 });
 
                 Alert.alert("Request Submitted", "Your payment proof has been sent to admin. Points will be credited within 2-4 hours after verification.");
+                setUtrNumber('');
                 fetchTransactions();
             }
         } catch (error: any) {
@@ -117,45 +134,71 @@ export default function WalletScreen({ navigation }: any) {
                     <Text style={styles.balanceValue}>{user?.points || 0} 🪙</Text>
                     
                     <View style={styles.qrContainer}>
-                        <Text style={styles.qrTitle}>Buy Coins (1 Coin = ₹1)</Text>
+                        <View style={styles.qrHeader}>
+                            <Text style={styles.qrTitle}>Buy Coins</Text>
+                            <Text style={styles.qrSubtitle}>1 Coin = ₹1</Text>
+                        </View>
                         
-                        <View style={styles.inputContainer}>
-                            <Text style={styles.currencySymbol}>₹</Text>
-                            <TextInput 
-                                style={styles.amountInput}
-                                value={purchaseAmount}
-                                onChangeText={setPurchaseAmount}
-                                keyboardType="numeric"
-                                placeholder="100"
-                            />
+                        <View style={styles.amountSelector}>
+                            <Text style={styles.amountLabel}>Enter Amount</Text>
+                            <View style={styles.inputContainer}>
+                                <Text style={styles.currencySymbol}>₹</Text>
+                                <TextInput 
+                                    style={[styles.amountInput, Platform.OS === 'web' && { border: 'none', outline: 'none', boxShadow: 'none' } as any]}
+                                    value={purchaseAmount}
+                                    onChangeText={(text) => {
+                                        const numericValue = text.replace(/[^0-9]/g, '');
+                                        setPurchaseAmount(numericValue);
+                                    }}
+                                    keyboardType="numeric"
+                                    placeholder="100"
+                                    placeholderTextColor="#999"
+                                />
+                            </View>
                         </View>
 
-                        <TouchableOpacity onPress={downloadQR}>
-                            <Image source={{ uri: dynamicQrUrl }} style={styles.qrImage} />
-                            <Text style={styles.downloadHint}>Tap QR to Download QR Code</Text>
-                        </TouchableOpacity>
-
-                        {Platform.OS !== 'web' && (
-                            <TouchableOpacity style={styles.payAppBtn} onPress={handlePayViaApp}>
-                                <Text style={styles.payAppTxt}>⚡ Pay via UPI App</Text>
+                        <View style={styles.qrWrapper}>
+                            <View style={styles.qrTouchable}>
+                                <Image source={require('../assets/upi-qr.jpg')} style={styles.qrImage} />
+                            </View>
+                            <TouchableOpacity style={styles.downloadBtn} onPress={handleDownloadQR}>
+                                <Text style={styles.downloadBtnTxt}>Download QR</Text>
                             </TouchableOpacity>
-                        )}
+                        </View>
 
-                        <Text style={styles.upiText}>UPI: {UPI_ID}</Text>
+                        <View style={styles.upiBadge}>
+                            <Text style={styles.upiLabel}>UPI ID</Text>
+                            <Text style={styles.upiText}>{UPI_ID}</Text>
+                        </View>
+
+                        <TouchableOpacity style={styles.payAppBtn} onPress={handlePayViaApp}>
+                            <Text style={styles.payAppTxt}>Pay ₹{purchaseAmount || 0}</Text>
+                        </TouchableOpacity>
                     </View>
 
-                    <TouchableOpacity 
-                        style={[styles.buyBtn, uploading && { opacity: 0.7 }]} 
-                        onPress={handleManualPayment}
-                        disabled={uploading}
-                    >
-                        {uploading ? (
-                            <ActivityIndicator color="#000" />
-                        ) : (
-                            <Text style={styles.buyBtnTxt}>Upload Payment Proof</Text>
-                        )}
-                    </TouchableOpacity>
-                    <Text style={styles.uploadHint}>Attach proof to receive {purchaseAmount || 0} coins</Text>
+                    <View style={styles.proofSection}>
+                        <Text style={styles.proofTitle}>After Payment, Upload Proof</Text>
+                        <View style={styles.inputContainer}>
+                            <TextInput
+                                style={[styles.amountInput, Platform.OS === 'web' && { border: 'none', outline: 'none', boxShadow: 'none' } as any]}
+                                value={utrNumber}
+                                onChangeText={setUtrNumber}
+                                placeholder="UTR / Transaction ID (optional)"
+                                placeholderTextColor="#999"
+                            />
+                        </View>
+                        <TouchableOpacity 
+                            style={[styles.buyBtn, uploading && { opacity: 0.7 }]} 
+                            onPress={handleManualPayment}
+                            disabled={uploading}
+                        >
+                            {uploading ? (
+                                <ActivityIndicator color="#000" />
+                            ) : (
+                                <Text style={styles.buyBtnTxt}>Upload Screenshot</Text>
+                            )}
+                        </TouchableOpacity>
+                    </View>
                 </View>
 
                 <View style={styles.historyContainer}>
@@ -193,21 +236,34 @@ const styles = StyleSheet.create({
     balanceCard: { backgroundColor: '#8B75F3', margin: 20, borderRadius: 24, padding: 30, alignItems: 'center', shadowColor: '#8B75F3', shadowOpacity: 0.3, shadowRadius: 10, elevation: 5 },
     balanceLabel: { color: 'rgba(255,255,255,0.8)', fontSize: 16, fontWeight: '700', textTransform: 'uppercase' },
     balanceValue: { color: '#FFF', fontSize: 48, fontWeight: '900', letterSpacing: -2, marginVertical: 10 },
-    qrContainer: { backgroundColor: '#FFF', borderRadius: 16, padding: 15, alignItems: 'center', marginBottom: 15, width: '100%' },
-    qrTitle: { color: '#000', fontSize: 18, fontWeight: '900', marginBottom: 15 },
+    qrContainer: { backgroundColor: '#FFF', borderRadius: 20, padding: 20, alignItems: 'center', marginBottom: 15, width: '100%', shadowColor: '#000', shadowOpacity: 0.05, shadowRadius: 10, shadowOffset: { width: 0, height: 4 }, elevation: 3 },
+    qrHeader: { alignItems: 'center', marginBottom: 20 },
+    qrTitle: { color: '#000', fontSize: 22, fontWeight: '900' },
+    qrSubtitle: { color: '#666', fontSize: 14, fontWeight: '600', marginTop: 4 },
     
-    inputContainer: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#F5F5F5', borderRadius: 12, paddingHorizontal: 15, marginBottom: 20, width: '80%' },
-    currencySymbol: { fontSize: 24, fontWeight: '900', color: '#888', marginRight: 5 },
-    amountInput: { flex: 1, fontSize: 24, fontWeight: '900', color: '#000', height: 50 },
+    amountSelector: { width: '100%', marginBottom: 20, alignItems: 'center', justifyContent: 'center' },
+    amountLabel: { color: '#666', fontSize: 12, fontWeight: '700', marginBottom: 8, textTransform: 'uppercase', letterSpacing: 0.5, textAlign: 'center' },
+    inputContainer: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', paddingHorizontal: 12, width: '80%', borderWidth: 0, borderColor: 'transparent' },
+    currencySymbol: { fontSize: 24, fontWeight: '900', color: '#8B5CF6', marginRight: 6 },
+    amountInput: { flex: 1, fontSize: 24, fontWeight: '900', color: '#000', height: 50, minWidth: 0, borderWidth: 0, borderColor: 'transparent', backgroundColor: 'transparent', padding: 0 },
     
-    qrImage: { width: 180, height: 180, borderRadius: 10, marginBottom: 5 },
-    downloadHint: { color: '#8B75F3', fontSize: 12, fontWeight: '700', textAlign: 'center', marginBottom: 15, textDecorationLine: 'underline' },
+    qrWrapper: { alignItems: 'center', marginBottom: 15 },
+    qrTouchable: { position: 'relative', borderRadius: 16, overflow: 'hidden', backgroundColor: '#FFF', padding: 10, borderWidth: 1, borderColor: '#EEEEEE', marginBottom: 10 },
+    qrImage: { width: 160, height: 160, borderRadius: 8 },
+    downloadBtn: { backgroundColor: '#F0F0F0', paddingHorizontal: 20, paddingVertical: 10, borderRadius: 12, marginTop: 5 },
+    downloadBtnTxt: { color: '#666', fontSize: 14, fontWeight: '700' },
+    downloadOverlay: { position: 'absolute', bottom: 0, left: 0, right: 0, backgroundColor: 'rgba(139, 92, 246, 0.9)', paddingVertical: 8, alignItems: 'center' },
+    downloadText: { color: '#FFF', fontSize: 12, fontWeight: '800' },
     
-    payAppBtn: { backgroundColor: '#F0F0F0', paddingHorizontal: 20, paddingVertical: 12, borderRadius: 20, marginBottom: 10, width: '100%', alignItems: 'center' },
-    payAppTxt: { color: '#000', fontWeight: '800', fontSize: 16 },
-
-    upiText: { color: '#888', fontSize: 12, fontWeight: '700', marginTop: 5 },
-    buyBtn: { backgroundColor: '#A1F480', paddingHorizontal: 25, paddingVertical: 15, borderRadius: 20, width: '100%', alignItems: 'center', marginTop: 5 },
+    upiBadge: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#F0F0F0', paddingHorizontal: 16, paddingVertical: 10, borderRadius: 12, marginBottom: 15 },
+    upiLabel: { color: '#666', fontSize: 12, fontWeight: '700', marginRight: 8 },
+    upiText: { color: '#000', fontSize: 14, fontWeight: '800' },
+    
+    proofSection: { width: '100%', marginTop: 10 },
+    proofTitle: { color: 'rgba(255,255,255,0.7)', fontSize: 12, fontWeight: '700', marginBottom: 10, textAlign: 'center', textTransform: 'uppercase', letterSpacing: 0.5 },
+    payAppBtn: { backgroundColor: '#8B5CF6', paddingHorizontal: 30, paddingVertical: 16, borderRadius: 16, width: '100%', alignItems: 'center', marginTop: 10 },
+    payAppTxt: { color: '#FFFFFF', fontWeight: '900', fontSize: 18 },
+    buyBtn: { backgroundColor: '#A1F480', paddingHorizontal: 25, paddingVertical: 16, borderRadius: 16, width: '100%', alignItems: 'center' },
     buyBtnTxt: { color: '#000', fontWeight: '900', fontSize: 16 },
     uploadHint: { color: '#A1F480', fontSize: 12, fontWeight: '800', marginTop: 8, textTransform: 'uppercase' },
     historyContainer: { paddingHorizontal: 20, paddingBottom: 40 },

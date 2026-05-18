@@ -5,12 +5,13 @@ import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { StatusBar, Platform } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
-import useAuthStore from './store/useAuthStore';
+import useAuthStore, { setupAxiosInterceptors } from './store/useAuthStore';
 
 // Screens
 import WelcomeScreen from './screens/WelcomeScreen';
 import LoginScreen from './screens/LoginScreen';
 import SignUpScreen from './screens/SignUpScreen';
+import ForgotPasswordScreen from './screens/ForgotPasswordScreen';
 import HomeScreen from './screens/HomeScreen';
 import TaskScreen from './screens/TaskScreen';
 import WalletScreen from './screens/WalletScreen';
@@ -57,20 +58,14 @@ function MainTabNavigator() {
                 tabBarActiveTintColor: '#000000', // Solid black when active
                 tabBarInactiveTintColor: 'rgba(0,0,0,0.3)', // Grey when inactive
                 tabBarLabelStyle: { fontSize: 11, fontWeight: '800', marginTop: 4 },
-                tabBarIcon: ({ color, size }) => {
+                tabBarIcon: ({ color, size, focused }) => {
                     let iconName = 'ellipse';
-                    if (route.name === 'Home') iconName = 'home-outline'; // Outlined minimalist
-                    else if (route.name === 'Wallet') iconName = 'wallet-outline';
-                    else if (route.name === 'Promote') iconName = 'rocket-outline';
-                    else if (route.name === 'Profile') iconName = 'person-outline';
+                    if (route.name === 'Home') iconName = focused ? 'home' : 'home-outline';
+                    else if (route.name === 'Wallet') iconName = focused ? 'wallet' : 'wallet-outline';
+                    else if (route.name === 'Promote') iconName = focused ? 'rocket' : 'rocket-outline';
+                    else if (route.name === 'Profile') iconName = focused ? 'person' : 'person-outline';
 
-                    // Use filled icons when active
-                    if (route.name === 'Home' && color === '#000000') iconName = 'home';
-                    if (route.name === 'Wallet' && color === '#000000') iconName = 'wallet';
-                    if (route.name === 'Promote' && color === '#000000') iconName = 'rocket';
-                    if (route.name === 'Profile' && color === '#000000') iconName = 'person';
-
-                    return <Ionicons name={iconName as any} size={26} color={color} />;
+                    return <Ionicons name={iconName as any} size={24} color={color} />;
                 },
             })}
         >
@@ -83,14 +78,14 @@ function MainTabNavigator() {
 }
 
 export default function App() {
-    const { token, user } = useAuthStore();
-    const [isReady, setIsReady] = useState(false);
+    const { token, user, hydrated, hydrate } = useAuthStore();
 
     useEffect(() => {
-        setIsReady(true);
+        hydrate();
+        setupAxiosInterceptors();
     }, []);
 
-    if (!isReady) return null;
+    if (!hydrated) return null;
 
     return (
         <SafeAreaProvider>
@@ -106,15 +101,17 @@ export default function App() {
                             <Stack.Screen name="Welcome" component={WelcomeScreen} />
                             <Stack.Screen name="Login" component={LoginScreen} />
                             <Stack.Screen name="SignUp" component={SignUpScreen} />
+                            <Stack.Screen name="ForgotPassword" component={ForgotPasswordScreen} />
                         </>
                     ) : user?.status === 'banned' ? (
                         <Stack.Screen name="Banned" component={BannedScreen} />
+                    ) : user?.email === 'admin@subko.app' ? (
+                        <Stack.Screen name="Admin" component={AdminScreen} />
                     ) : (
                         <>
                             <Stack.Screen name="MainTabs" component={MainTabNavigator} />
                             <Stack.Screen name="TaskScreen" component={TaskScreen} />
                             <Stack.Screen name="Referral" component={ReferralScreen} />
-                            <Stack.Screen name="Admin" component={AdminScreen} />
                         </>
                     )}
                 </Stack.Navigator>

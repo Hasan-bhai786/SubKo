@@ -223,7 +223,6 @@ export default function RequestPromotionScreen({ navigation }: any) {
                                     value={opt}
                                     editable={true}
                                     contextMenuHidden={false}
-                                    onFocus={() => setCorrectIndex(i)}
                                     onChangeText={(text) => {
                                         const newOpts = [...options];
                                         newOpts[i] = text;

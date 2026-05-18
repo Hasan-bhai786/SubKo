@@ -65,7 +65,7 @@ export default function ProfileScreen({ navigation }: any) {
                     )}
                 </>
             )}
-                    {displayUser?.email === 'theonlyvip786@gmail.com' && (
+                    {displayUser?.email === 'admin@subko.app' && (
                         <TouchableOpacity style={styles.adminBtn} onPress={() => navigation.navigate('Admin')}>
                             <Text style={styles.adminTxt}>⚙️ Admin Panel</Text>
                         </TouchableOpacity>
