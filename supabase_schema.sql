@@ -24,6 +24,7 @@ CREATE TABLE tasks (
     mcq_question TEXT NOT NULL,
     mcq_options JSONB NOT NULL,
     mcq_answer TEXT NOT NULL,
+    platform TEXT DEFAULT 'youtube' CHECK (platform IN ('youtube', 'instagram')),
     is_active BOOLEAN DEFAULT TRUE,
     created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
 );
@@ -49,6 +50,8 @@ CREATE TABLE IF NOT EXISTS promotions (
     mcq_question TEXT,
     mcq_options JSONB,   -- e.g. ["Word A", "Word B", "Word C", "Word D"]
     mcq_answer TEXT,     -- correct option text
+    is_vip BOOLEAN DEFAULT FALSE,
+    platform TEXT DEFAULT 'youtube' CHECK (platform IN ('youtube', 'instagram')),
     status TEXT DEFAULT 'pending' CHECK (status IN ('pending', 'approved', 'rejected')),
     created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
 );
@@ -73,12 +76,6 @@ CREATE TABLE IF NOT EXISTS task_sessions (
     status TEXT DEFAULT 'active' CHECK (status IN ('active', 'completed', 'abandoned')),
     UNIQUE(user_id, task_id)
 );
-
--- Add status column if table already exists without it
-DO $$ BEGIN
-    ALTER TABLE task_sessions ADD COLUMN IF NOT EXISTS status TEXT DEFAULT 'active';
-EXCEPTION WHEN duplicate_column THEN NULL;
-END $$;
 
 -- LOGS TABLE (cheat detection, IP tracking, abuse)
 CREATE TABLE IF NOT EXISTS logs (
@@ -135,14 +132,18 @@ CREATE INDEX IF NOT EXISTS idx_submissions_task_id ON submissions(task_id);
 CREATE INDEX IF NOT EXISTS idx_submissions_status ON submissions(status);
 CREATE INDEX IF NOT EXISTS idx_submissions_image_hash ON submissions(image_hash);
 CREATE INDEX IF NOT EXISTS idx_transactions_user_id ON transactions(user_id);
+CREATE INDEX IF NOT EXISTS idx_transactions_created_at ON transactions(created_at);
 CREATE INDEX IF NOT EXISTS idx_task_sessions_user_task ON task_sessions(user_id, task_id);
 CREATE INDEX IF NOT EXISTS idx_task_sessions_status ON task_sessions(status);
+CREATE INDEX IF NOT EXISTS idx_promotions_user_id ON promotions(user_id);
 CREATE INDEX IF NOT EXISTS idx_promotions_status ON promotions(status);
+CREATE INDEX IF NOT EXISTS idx_payment_requests_user_id ON payment_requests(user_id);
 CREATE INDEX IF NOT EXISTS idx_payment_requests_status ON payment_requests(status);
 CREATE INDEX IF NOT EXISTS idx_referrals_referrer ON referrals(referrer_id);
 CREATE INDEX IF NOT EXISTS idx_referrals_referred ON referrals(referred_user_id);
 CREATE INDEX IF NOT EXISTS idx_logs_user_id ON logs(user_id);
 CREATE INDEX IF NOT EXISTS idx_device_links_device ON device_links(device_id);
+CREATE INDEX IF NOT EXISTS idx_device_links_user_id ON device_links(user_id);
 CREATE INDEX IF NOT EXISTS idx_users_referral_code ON users(referral_code);
 CREATE INDEX IF NOT EXISTS idx_users_email ON users(email);
 
@@ -169,6 +170,14 @@ BEGIN
     -- Log transaction
     INSERT INTO transactions (user_id, amount, type, description)
     VALUES (v_user_id, v_reward, 'earn', 'Task completed: ' || v_task_id);
+END;
+$$ LANGUAGE plpgsql;
+
+-- Atomic points mutation function — prevents race conditions on concurrent updates
+CREATE OR REPLACE FUNCTION credit_points(user_uuid UUID, amount INTEGER)
+RETURNS VOID AS $$
+BEGIN
+    UPDATE users SET points = points + amount WHERE id = user_uuid;
 END;
 $$ LANGUAGE plpgsql;
 
@@ -227,28 +236,67 @@ CREATE TRIGGER on_auth_user_created
     FOR EACH ROW
     EXECUTE FUNCTION public.handle_new_user();
 
--- Row-Level Security
+-- ============================================================
+-- ROW-LEVEL SECURITY — Enabled on ALL tables
+-- ============================================================
+-- NOTE: Backend uses SUPABASE_SERVICE_ROLE_KEY which bypasses RLS.
+-- These policies only restrict direct client-side (anon key) access.
+
 ALTER TABLE public.users ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.tasks ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.submissions ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.transactions ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.task_sessions ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.promotions ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.payment_requests ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.referrals ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.logs ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.device_links ENABLE ROW LEVEL SECURITY;
 
--- Users: read/update own profile
+-- ── Users ────────────────────────────────────────────────────
+-- Users can READ their own profile only.
+-- NO UPDATE policy — all profile mutations go through backend (service_role).
+-- This prevents users from changing their own points/status via Supabase client.
 CREATE POLICY "Users can read own profile"
     ON public.users FOR SELECT TO authenticated USING (id = auth.uid());
-CREATE POLICY "Users can update own profile"
-    ON public.users FOR UPDATE TO authenticated USING (id = auth.uid()) WITH CHECK (id = auth.uid());
 
--- Tasks: any authenticated user can read active tasks
+-- ── Tasks ────────────────────────────────────────────────────
 CREATE POLICY "Authenticated users can read active tasks"
     ON public.tasks FOR SELECT TO authenticated USING (is_active = true);
 
--- Submissions: users can insert/read their own
+-- ── Submissions ──────────────────────────────────────────────
 CREATE POLICY "Users can insert own submissions"
     ON public.submissions FOR INSERT TO authenticated WITH CHECK (user_id = auth.uid());
 CREATE POLICY "Users can read own submissions"
     ON public.submissions FOR SELECT TO authenticated USING (user_id = auth.uid());
 
--- Transactions: users can read their own
+-- ── Transactions ─────────────────────────────────────────────
 CREATE POLICY "Users can read own transactions"
     ON public.transactions FOR SELECT TO authenticated USING (user_id = auth.uid());
+
+-- ── Task Sessions ────────────────────────────────────────────
+CREATE POLICY "Users can read own task sessions"
+    ON public.task_sessions FOR SELECT TO authenticated USING (user_id = auth.uid());
+
+-- ── Promotions ───────────────────────────────────────────────
+CREATE POLICY "Users can read own promotions"
+    ON public.promotions FOR SELECT TO authenticated USING (user_id = auth.uid());
+CREATE POLICY "Users can insert own promotions"
+    ON public.promotions FOR INSERT TO authenticated WITH CHECK (user_id = auth.uid());
+
+-- ── Payment Requests ─────────────────────────────────────────
+CREATE POLICY "Users can read own payment requests"
+    ON public.payment_requests FOR SELECT TO authenticated USING (user_id = auth.uid());
+CREATE POLICY "Users can insert own payment requests"
+    ON public.payment_requests FOR INSERT TO authenticated WITH CHECK (user_id = auth.uid());
+
+-- ── Referrals ────────────────────────────────────────────────
+CREATE POLICY "Users can read own referrals"
+    ON public.referrals FOR SELECT TO authenticated
+    USING (referrer_id = auth.uid() OR referred_user_id = auth.uid());
+
+-- ── Logs ─────────────────────────────────────────────────────
+-- No client-side access at all — only backend (service_role) writes/reads logs.
+
+-- ── Device Links ─────────────────────────────────────────────
+-- No client-side access — only backend (service_role) manages device links.

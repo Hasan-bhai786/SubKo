@@ -47,3 +47,8 @@ Thumbs.db
 # OpenClaude
 .claude/
 acli.exe
+*.exe
+
+# Native folders
+mobile-app/android/
+mobile-app/ios/

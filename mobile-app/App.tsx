@@ -1,13 +1,18 @@
 import React, { useEffect, useState } from 'react';
+import { View, Text, ActivityIndicator, StatusBar, Platform, StyleSheet } from 'react-native';
+import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { NavigationContainer } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
-import { StatusBar, Platform } from 'react-native';
-import { SafeAreaProvider } from 'react-native-safe-area-context';
-import { Ionicons } from '@expo/vector-icons';
+import { enableScreens } from 'react-native-screens';
 import useAuthStore, { setupAxiosInterceptors } from './store/useAuthStore';
+import { colors, fontFamily } from './theme/designSystem';
+import CustomBottomTabBar from './theme/BottomTabBar';
 
-// Screens
+if (Platform.OS === 'web') {
+    enableScreens(false);
+}
+
 import WelcomeScreen from './screens/WelcomeScreen';
 import LoginScreen from './screens/LoginScreen';
 import SignUpScreen from './screens/SignUpScreen';
@@ -19,103 +24,191 @@ import RequestPromotionScreen from './screens/RequestPromotionScreen';
 import ReferralScreen from './screens/ReferralScreen';
 import ProfileScreen from './screens/ProfileScreen';
 import BannedScreen from './screens/BannedScreen';
-import AdminScreen from './screens/AdminScreen';
+import AdminAnalyticsScreen from './screens/AdminAnalyticsScreen';
+import AdminReviewsScreen from './screens/AdminReviewsScreen';
+import AdminPaymentsScreen from './screens/AdminPaymentsScreen';
+import AdminToolsScreen from './screens/AdminToolsScreen';
+import AdminUsersScreen from './screens/AdminUsersScreen';
+import SubmitProofScreen from './screens/SubmitProofScreen';
 
 const Stack = createNativeStackNavigator();
 const Tab = createBottomTabNavigator();
 
-// Fix: inject global CSS on web so paste works in all TextInputs
 if (Platform.OS === 'web' && typeof document !== 'undefined') {
     const style = document.createElement('style');
     style.textContent = [
-        'input, textarea {',
+        'input, textarea, select {',
         '  user-select: text !important;',
         '  -webkit-user-select: text !important;',
         '  cursor: text !important;',
+        '  outline: none !important;',
+        '  background-color: #F9F9F6 !important;',
         '}',
+        'input:focus, textarea:focus, select:focus,',
+        'input:focus-visible, textarea:focus-visible, select:focus-visible {',
+        '  outline: none !important;',
+        '  outline-width: 0 !important;',
+        '  box-shadow: none !important;',
+        '  background-color: #F9F9F6 !important;',
+        '}',
+        'input:-webkit-autofill,',
+        'input:-webkit-autofill:hover,',
+        'input:-webkit-autofill:focus,',
+        'input:-webkit-autofill:active {',
+        '  -webkit-box-shadow: 0 0 0 1000px #F9F9F6 inset !important;',
+        '  box-shadow: 0 0 0 1000px #F9F9F6 inset !important;',
+        '  -webkit-text-fill-color: #16120F !important;',
+        '  background-color: #F9F9F6 !important;',
+        '  transition: background-color 99999s ease-in-out 0s;',
+        '}',
+        '[data-focusable=true]:focus, div[contenteditable]:focus {',
+        '  outline: none !important;',
+        '  box-shadow: none !important;',
+        '}',
+        'body { font-family: Inter, Poppins, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }',
     ].join('\n');
     document.head.appendChild(style);
 }
 
-// Bottom Bar configuration matching light theme
 function MainTabNavigator() {
     return (
         <Tab.Navigator
-            screenOptions={({ route }) => ({
+            tabBar={(props) => <CustomBottomTabBar {...props} />}
+            screenOptions={{
                 headerShown: false,
-                tabBarLabelPosition: 'below-icon',
+                tabBarShowLabel: false,
                 tabBarStyle: {
-                    backgroundColor: '#FFFFFF',
+                    position: 'absolute',
+                    backgroundColor: 'transparent',
                     borderTopWidth: 0,
-                    elevation: 10,
-                    shadowColor: '#000',
-                    shadowOpacity: 0.05,
-                    shadowRadius: 10,
-                    height: 80,
-                    paddingBottom: 20,
-                    paddingTop: 10,
+                    elevation: 0,
                 },
-                tabBarActiveTintColor: '#000000', // Solid black when active
-                tabBarInactiveTintColor: 'rgba(0,0,0,0.3)', // Grey when inactive
-                tabBarLabelStyle: { fontSize: 11, fontWeight: '800', marginTop: 4 },
-                tabBarIcon: ({ color, size, focused }) => {
-                    let iconName = 'ellipse';
-                    if (route.name === 'Home') iconName = focused ? 'home' : 'home-outline';
-                    else if (route.name === 'Wallet') iconName = focused ? 'wallet' : 'wallet-outline';
-                    else if (route.name === 'Promote') iconName = focused ? 'rocket' : 'rocket-outline';
-                    else if (route.name === 'Profile') iconName = focused ? 'person' : 'person-outline';
-
-                    return <Ionicons name={iconName as any} size={24} color={color} />;
-                },
-            })}
+            }}
         >
             <Tab.Screen name="Home" component={HomeScreen} />
             <Tab.Screen name="Wallet" component={WalletScreen} />
-            <Tab.Screen name="Promote" component={RequestPromotionScreen} options={{ tabBarLabel: 'Promote' }} />
+            <Tab.Screen name="Refer" component={ReferralScreen} />
+            <Tab.Screen name="Promote" component={RequestPromotionScreen} />
             <Tab.Screen name="Profile" component={ProfileScreen} />
         </Tab.Navigator>
     );
 }
 
+function AdminTabNavigator() {
+    return (
+        <Tab.Navigator
+            tabBar={(props) => <CustomBottomTabBar {...props} />}
+            screenOptions={{
+                headerShown: false,
+                tabBarShowLabel: false,
+                tabBarStyle: {
+                    position: 'absolute',
+                    backgroundColor: 'transparent',
+                    borderTopWidth: 0,
+                    elevation: 0,
+                },
+            }}
+        >
+            <Tab.Screen name="Analytics" component={AdminAnalyticsScreen} />
+            <Tab.Screen name="Users" component={AdminUsersScreen} />
+            <Tab.Screen name="Reviews" component={AdminReviewsScreen} />
+            <Tab.Screen name="Payments" component={AdminPaymentsScreen} />
+            <Tab.Screen name="Tools" component={AdminToolsScreen} />
+        </Tab.Navigator>
+    );
+}
+
+function AuthNavigator() {
+    return (
+        <Stack.Navigator
+            screenOptions={{
+                headerShown: false,
+                contentStyle: { backgroundColor: colors.bgPrimary },
+                animation: Platform.OS === 'web' ? 'none' : 'fade',
+            }}
+        >
+            <Stack.Screen name="Welcome" component={WelcomeScreen} />
+            <Stack.Screen name="Login" component={LoginScreen} />
+            <Stack.Screen name="SignUp" component={SignUpScreen} />
+            <Stack.Screen name="ForgotPassword" component={ForgotPasswordScreen} />
+        </Stack.Navigator>
+    );
+}
+
+function BootSplash() {
+    return (
+        <View style={bootStyles.wrap}>
+            <Text style={bootStyles.logo}>SubKo</Text>
+            <ActivityIndicator size="large" color={colors.lime} style={{ marginTop: 24 }} />
+        </View>
+    );
+}
+
 export default function App() {
-    const { token, user, hydrated, hydrate } = useAuthStore();
+    const { token, user, isAdminMode, hydrated } = useAuthStore();
+    const [isReady, setIsReady] = useState(false);
 
     useEffect(() => {
-        hydrate();
         setupAxiosInterceptors();
+        let cancelled = false;
+        const safety = setTimeout(() => {
+            if (!cancelled && !useAuthStore.getState().hydrated) {
+                useAuthStore.setState({ hydrated: true });
+            }
+            if (!cancelled) setIsReady(true);
+        }, 4000);
+
+        useAuthStore.getState().hydrate().finally(() => {
+            if (!cancelled) setIsReady(true);
+            clearTimeout(safety);
+        });
+
+        return () => {
+            cancelled = true;
+            clearTimeout(safety);
+        };
     }, []);
 
-    if (!hydrated) return null;
+    if (!isReady && !hydrated) {
+        return <BootSplash />;
+    }
+
+    const isBanned = user?.status === 'banned';
+    const isAdmin = user?.email === 'admin@subko.app' || user?.referral_code === 'ADMIN';
 
     return (
         <SafeAreaProvider>
-            <NavigationContainer>
-                <StatusBar barStyle="dark-content" translucent backgroundColor="transparent" />
-                <Stack.Navigator screenOptions={{ 
-                    headerShown: false, 
-                    contentStyle: { backgroundColor: '#FFFFFF' }, // Default white bg
-                    animation: 'fade'
-                }}>
-                    {token == null ? (
-                        <>
-                            <Stack.Screen name="Welcome" component={WelcomeScreen} />
-                            <Stack.Screen name="Login" component={LoginScreen} />
-                            <Stack.Screen name="SignUp" component={SignUpScreen} />
-                            <Stack.Screen name="ForgotPassword" component={ForgotPasswordScreen} />
-                        </>
-                    ) : user?.status === 'banned' ? (
+            <StatusBar barStyle="dark-content" backgroundColor="transparent" translucent />
+            <NavigationContainer documentTitle={{ enabled: true, formatter: () => 'SubKo' }}>
+                <Stack.Navigator screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.bgPrimary }, animation: Platform.OS === 'web' ? 'none' : 'default' }}>
+                    {!token ? (
+                        <Stack.Screen name="Auth" component={AuthNavigator} />
+                    ) : isBanned ? (
                         <Stack.Screen name="Banned" component={BannedScreen} />
-                    ) : user?.email === 'admin@subko.app' ? (
-                        <Stack.Screen name="Admin" component={AdminScreen} />
+                    ) : isAdmin && isAdminMode ? (
+                        <Stack.Screen name="AdminTabs" component={AdminTabNavigator} />
                     ) : (
-                        <>
-                            <Stack.Screen name="MainTabs" component={MainTabNavigator} />
-                            <Stack.Screen name="TaskScreen" component={TaskScreen} />
-                            <Stack.Screen name="Referral" component={ReferralScreen} />
-                        </>
+                        <Stack.Screen name="MainTabs" component={MainTabNavigator} />
                     )}
+                    <Stack.Screen name="TaskScreen" component={TaskScreen} />
+                    <Stack.Screen name="SubmitProofScreen" component={SubmitProofScreen} />
                 </Stack.Navigator>
             </NavigationContainer>
         </SafeAreaProvider>
     );
 }
+
+const bootStyles = StyleSheet.create({
+    wrap: {
+        flex: 1,
+        backgroundColor: colors.bgDark,
+        justifyContent: 'center',
+        alignItems: 'center',
+    },
+    logo: {
+        fontFamily,
+        fontSize: 32,
+        fontWeight: '800',
+        color: colors.lime,
+    },
+});

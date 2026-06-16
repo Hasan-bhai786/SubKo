@@ -1,121 +1,221 @@
 import React, { useState } from 'react';
-import { View, Text, TextInput, TouchableOpacity, StyleSheet, Alert, SafeAreaView, KeyboardAvoidingView, Platform } from 'react-native';
+import {
+  View, Text, StyleSheet, Alert,
+  KeyboardAvoidingView, Platform, ScrollView, TouchableOpacity, Animated, StatusBar,
+} from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import axios from 'axios';
+import { Ionicons } from '@expo/vector-icons';
 import useAuthStore from '../store/useAuthStore';
 import { supabase } from '../lib/supabase';
 import { API_URL } from '../config';
-
+import { colors, spacing, typography, animation, sharedStyles, fontFamily } from '../theme/designSystem';
+import { AnimatedPressable } from '../theme/animations';
+import {
+  AuthBackButton, AuthHeader, AuthInputField, AuthFooterLink,
+  authStyles, AuthDecorativeBg, useAuthEntrance,
+} from '../theme/authLayout';
+import { AppTextInput, InputBox, inputStyles } from '../theme/inputs';
+import { COPY } from '../theme/copy';
 
 
 export default function LoginScreen({ navigation }: any) {
-    const [email, setEmail] = useState('');
-    const [password, setPassword] = useState('');
-    const [loading, setLoading] = useState(false);
-    const setAuth = useAuthStore(state => state.setAuth);
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const { setAuth } = useAuthStore();
+  const formAnim = useAuthEntrance(120);
 
 
-    const handleLogin = async () => {
-        if (!email.trim() || !password) {
-            Alert.alert('Error', 'Please enter your email and password.');
-            return;
+  const handleLogin = async () => {
+    if (!email.trim() || !password) {
+      Alert.alert('Error', 'Please enter your email and password.');
+      return;
+    }
+    setLoading(true);
+    try {
+      if (email.trim().toLowerCase() === 'admin@subko.app' || email.trim().toLowerCase() === 'theonlyvip786@gmail.com') {
+        const res = await axios.post(`${API_URL}/api/auth/login`, { email: email.trim(), password });
+        const { token, user } = res.data;
+        setAuth(token, user);
+        return;
+      }
+
+      // Check if the account exists first
+      try {
+        const checkRes = await axios.post(`${API_URL}/api/auth/check-email`, { email: email.trim() });
+        if (!checkRes.data.exists) {
+          Alert.alert(
+            'Account Not Found',
+            'This account is not registered. Please create an account and then sign in.'
+          );
+          return;
         }
-        setLoading(true);
+      } catch (checkErr) {
+        // If the check endpoint fails, proceed anyway — Supabase will handle the error
+        console.warn('Email check failed, proceeding with sign-in:', checkErr);
+      }
+
+      const { data: authData, error: authError } = await supabase.auth.signInWithPassword({
+        email: email.trim(),
+        password,
+      });
+
+      if (authError) {
+        Alert.alert('Login Failed', authError.message);
+        return;
+      }
+
+      const sessionToken = authData.session?.access_token;
+      if (!sessionToken) {
+        Alert.alert('Error', 'Failed to get access token.');
+        return;
+      }
+
+      const meta = authData.session?.user?.user_metadata;
+      let userData;
+      try {
+        const res = await axios.get(`${API_URL}/api/users/me`, {
+          headers: { Authorization: `Bearer ${sessionToken}` },
+        });
+        userData = res.data.user || res.data;
+      } catch (profileErr: any) {
+        const isNetwork = !profileErr.response && (profileErr.code === 'ERR_NETWORK' || profileErr.message?.includes('Network'));
+        if (isNetwork) {
+          Alert.alert('Server Offline', `Cannot reach the API at ${API_URL}. Start the backend with: cd backend && npm run dev`);
+          return;
+        }
         try {
-            const { data: { session }, error } = await supabase.auth.signInWithPassword({ email: email.trim(), password });
-            if (error) throw error;
-            if (!session) throw new Error('No session returned. Please confirm your email first.');
-
-            let userData;
-            try {
-                const res = await axios.get(`${API_URL}/api/users/me`, {
-                    headers: { Authorization: `Bearer ${session.access_token}` },
-                });
-                userData = res.data;
-            } catch (profileErr: any) {
-                // Profile missing — try to create it via backend fallback
-                try {
-                    await axios.post(`${API_URL}/api/auth/create-profile`, {}, {
-                        headers: { Authorization: `Bearer ${session.access_token}` },
-                    });
-                    const retryRes = await axios.get(`${API_URL}/api/users/me`, {
-                        headers: { Authorization: `Bearer ${session.access_token}` },
-                    });
-                    userData = retryRes.data;
-                } catch (fallbackErr) {
-                    // Backend unreachable — use minimal profile from auth session
-                    userData = {
-                        id: session.user.id,
-                        email: session.user.email || email.trim(),
-                        username: (session.user.user_metadata?.username || email.split('@')[0]),
-                        points: 0,
-                        referral_code: session.user.id.replace(/-/g, '').toUpperCase(),
-                        status: 'active' as const,
-                    };
-                }
-            }
-            await setAuth(session.access_token, userData);
-        } catch (error: any) {
-            const msg = error.response?.data?.error || error.message || 'Login failed';
-            Alert.alert('Login Failed', msg);
-        } finally {
-            setLoading(false);
+          await axios.post(`${API_URL}/api/auth/`, {
+            username: meta?.username,
+            referral_code_input: meta?.referral_code_input,
+          }, { headers: { Authorization: `Bearer ${sessionToken}` } });
+          const retryRes = await axios.get(`${API_URL}/api/users/me`, {
+            headers: { Authorization: `Bearer ${sessionToken}` },
+          });
+          userData = retryRes.data.user || retryRes.data;
+        } catch (fallbackErr: any) {
+          if (!fallbackErr.response) {
+            Alert.alert('Server Offline', 'Start the backend: cd backend && npm run dev');
+            return;
+          }
+          userData = {
+            id: authData.session!.user.id,
+            email: authData.session!.user.email || email.trim(),
+            username: meta?.username || email.split('@')[0],
+            points: 0,
+            referral_code: authData.session!.user.id.replace(/-/g, '').toUpperCase(),
+            status: 'active' as const,
+          };
         }
-    };
+      }
 
-    return (
-        <SafeAreaView style={styles.container}>
-            <KeyboardAvoidingView style={styles.content} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
-                <View style={styles.headerContainer}>
+      setAuth(sessionToken, userData);
+    } catch (err: any) {
+      if (!err.response && (err.code === 'ERR_NETWORK' || err.message?.includes('Network'))) {
+        Alert.alert('Server Offline', `Cannot reach ${API_URL}. Run: cd backend && npm run dev`);
+        return;
+      }
+      const msg = err.response?.data?.error || err.message || 'Login failed';
+      Alert.alert('Error', msg);
+    } finally {
+      setLoading(false);
+    }
+  };
 
-                    <Text style={styles.title}>Welcome{'\n'}back.</Text>
-                </View>
-                
-                <View style={styles.formContainer}>
-                    <TextInput 
-                        style={[styles.input, Platform.OS === 'web' && { border: 'none', outline: 'none', boxShadow: 'none' } as any]}
-                        placeholderTextColor="rgba(255,255,255,0.7)"
-                        placeholder="Email Address" 
-                        value={email} onChangeText={setEmail} autoCapitalize="none" keyboardType="email-address" 
-                    />
-                    <TextInput 
-                        style={[styles.input, Platform.OS === 'web' && { border: 'none', outline: 'none', boxShadow: 'none' } as any]}
-                        placeholderTextColor="rgba(255,255,255,0.7)"
-                        placeholder="Password" 
-                        value={password} onChangeText={setPassword} secureTextEntry 
-                    />
-                    
-                    <TouchableOpacity style={[styles.button, loading && { opacity: 0.7 }]} onPress={handleLogin} activeOpacity={0.9} disabled={loading}>
-                        <Text style={styles.buttonText}>{loading ? 'Logging in...' : 'Log in'}</Text>
-                    </TouchableOpacity>
+  return (
+    <SafeAreaView style={sharedStyles.screen}>
+      <AuthDecorativeBg />
+      <KeyboardAvoidingView
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        style={styles.container}
+      >
+        <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
+          <AuthHeader title={COPY.auth.loginTitle} />
 
-                    <TouchableOpacity
-                        style={styles.linkButton}
-                        onPress={() => navigation.navigate('ForgotPassword')}
-                    >
-                        <Text style={styles.linkText}>Forgot password?</Text>
-                    </TouchableOpacity>
+          <Animated.View style={[styles.form, { opacity: formAnim.fade, transform: [{ translateY: formAnim.slide }] }]}>
+            <AuthInputField
+              label="Email Address"
+              icon="mail-outline"
+              placeholder="Enter your email"
+              value={email}
+              onChangeText={setEmail}
+              keyboardType="email-address"
+              autoCapitalize="none"
+              autoCorrect={false}
+              editable={!loading}
+              delay={160}
+            />
 
-                    <TouchableOpacity
-                        style={styles.linkButton}
-                        onPress={() => navigation.navigate('SignUp')}
-                    >
-                        <Text style={styles.linkText}>Don't have an account? Sign up</Text>
-                    </TouchableOpacity>
-                </View>
-            </KeyboardAvoidingView>
-        </SafeAreaView>
-    );
+            <View style={authStyles.inputWrapper}>
+              <Text style={authStyles.inputLabel}>Password</Text>
+              <InputBox auth>
+                <Ionicons name="lock-closed-outline" size={20} color={colors.textMuted} style={inputStyles.icon} />
+                <AppTextInput
+                  variant="flat"
+                  style={authStyles.input}
+                  placeholder="Enter your password"
+                  value={password}
+                  onChangeText={setPassword}
+                  secureTextEntry={!showPassword}
+                  editable={!loading}
+                />
+                <TouchableOpacity onPress={() => setShowPassword(!showPassword)} style={{ justifyContent: 'center' }}>
+                  <Ionicons name={showPassword ? 'eye-off-outline' : 'eye-outline'} size={20} color={colors.textMuted} />
+                </TouchableOpacity>
+              </InputBox>
+            </View>
+
+            <TouchableOpacity onPress={() => navigation.navigate('ForgotPassword')} style={styles.forgotBtn}>
+              <Text style={styles.forgotLink}>Forgot Password?</Text>
+            </TouchableOpacity>
+
+            <AnimatedPressable
+              style={[authStyles.primaryBtn, loading && { opacity: 0.7 }]}
+              onPress={handleLogin}
+              disabled={loading}
+              scaleTo={animation.pressScale}
+            >
+              <Text style={authStyles.primaryBtnText}>{loading ? 'Checking...' : 'Sign In'}</Text>
+            </AnimatedPressable>
+          </Animated.View>
+
+          <AuthFooterLink
+            text="New here?"
+            linkText="Create an Account"
+            onPress={() => navigation.navigate('SignUp')}
+          />
+        </ScrollView>
+      </KeyboardAvoidingView>
+
+    </SafeAreaView>
+  );
 }
 
 const styles = StyleSheet.create({
-    container: { flex: 1, backgroundColor: '#8B5CF6', position: 'relative' },
-    content: { flex: 1, padding: 30, justifyContent: 'space-between', zIndex: 10, paddingBottom: 40, paddingTop: 40 },
-    headerContainer: { position: 'relative' },
-    title: { fontSize: 48, fontWeight: '900', color: '#FFFFFF', lineHeight: 48, letterSpacing: -1 },
-    formContainer: { gap: 15 },
-    input: { height: 60, borderRadius: 20, backgroundColor: 'rgba(255,255,255,0.2)', paddingHorizontal: 20, fontSize: 18, fontWeight: '700', color: '#FFFFFF' },
-    button: { backgroundColor: '#FFFFFF', height: 60, borderRadius: 30, justifyContent: 'center', alignItems: 'center', marginTop: 10 },
-    buttonText: { color: '#000000', fontSize: 17, fontWeight: '700' },
-    linkButton: { alignItems: 'center', marginTop: 10 },
-    linkText: { color: 'rgba(255,255,255,0.9)', fontSize: 16, fontWeight: '800' }
+  container: { flex: 1 },
+  scrollContent: {
+    paddingTop: Platform.OS === 'android' ? (StatusBar.currentHeight || 24) + spacing[4] : spacing[6],
+    paddingHorizontal: spacing[6],
+    paddingBottom: spacing[8],
+    flexGrow: 1,
+    justifyContent: 'center',
+  },
+  form: { gap: spacing[5] },
+  forgotBtn: { alignSelf: 'flex-end' },
+  forgotLink: {
+    fontFamily,
+    fontSize: 14,
+    fontWeight: '600',
+    color: colors.blue,
+  },
+  adminHint: {
+    fontFamily,
+    fontSize: typography.size.xs,
+    color: colors.textMuted,
+    textAlign: 'center',
+    marginTop: spacing[4],
+    lineHeight: 18,
+  },
 });

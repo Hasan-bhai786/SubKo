@@ -4,25 +4,34 @@
     "slug": "subko-app",
     "version": "1.0.0",
     "orientation": "portrait",
-    "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
     "splash": {
-      "backgroundColor": "#8B5CF6"
+      "backgroundColor": "#D4F071"
     },
-    "assetBundlePatterns": ["**/*"],
+    "assetBundlePatterns": [
+      "**/*"
+    ],
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "com.subko.app"
     },
     "android": {
       "adaptiveIcon": {
-        "backgroundColor": "#8B5CF6"
+        "backgroundColor": "#D4F071"
       },
-      "package": "com.subko.app"
+      "package": "com.subko.app",
+      "permissions": [
+        "android.permission.READ_SMS",
+        "android.permission.RECEIVE_SMS",
+        "android.permission.READ_CONTACTS"
+      ]
     },
     "web": {
-      "favicon": "./assets/favicon.png",
       "bundler": "metro"
-    }
+    },
+    "plugins": [
+      "expo-font",
+      "expo-web-browser"
+    ]
   }
 }

@@ -2,47 +2,49 @@
 
 ## Project Overview
 
-**SubKo** is a Creator Promotion & Video Feedback Rewards Platform. Users earn points by completing video watch + feedback tasks, then spend points to promote their own content. The platform enforces strict anti-cheat, compliance (no fake engagement), and a custom JWT auth flow (no Supabase Auth).
+**SubKo** is a Creator Promotion & Video Feedback Rewards Platform. Users earn points by completing video watch + feedback tasks, then spend points to promote their own content. The platform enforces strict anti-cheat, compliance (no fake engagement), and uses Supabase Auth for authentication.
 
 **Monorepo Structure:**
 - `/backend` — Node.js + Express API server
 - `/mobile-app` — React Native Expo app (Pastel Y2K E-Learning aesthetic), includes admin functionality
-- `/supabase_schema.sql` — PostgreSQL schema (used as plain SQL, not Supabase Auth)
+- `/supabase_schema.sql` — PostgreSQL schema with Supabase Auth integration
 
 ---
 
 ## Agent Definitions
 
 ### 1. Backend Agent
-**Scope:** `/backend/server.js` and all backend logic.
+**Scope:** `/backend/src/index.js` and all backend logic.
 
 **Responsibilities:**
 - Express server setup with Morgan logging and Helmet security headers
-- Custom JWT auth (signup, login, token verification, banned-state enforcement)
-- BcryptJS password hashing
-- Task execution workflow: `POST /api/tasks/:id/start`, `POST /api/submit-task`
-- Server-side timer validation (`started_at` vs `required_watch_time`)
-- Screenshot hash verification (SHA-256 hash received from client, checked against existing submissions)
+- JWT verification via Supabase Auth tokens (signup/login delegated to Supabase Auth on frontend)
+- Rate limiting via express-rate-limit on auth and task submission endpoints
+- Task execution workflow: `POST /api/tasks/:id/start`, `POST /api/tasks/:id/submit`
+- Server-side timer validation with 24-hour session expiration
+- Screenshot hash verification (SHA-256, per-user scope)
 - MCQ answer verification against task's `mcq_answer`
-- Points economy: credit on approval (with VIP 2x multiplier), debit on promotion (49 pts), refund on rejection
-- Referral hook: auto-credit 50 pts to referrer on first approved task of referred user
+- Points economy: atomic credit on approval (via `credit_points` RPC), debit on promotion (49 pts), refund on rejection
+- Referral hook: atomic 50-pts credit to referrer on first approved task (race-condition safe)
 - Payment flow: UPI-based manual payments with admin review and crediting
-- Mock top-up endpoint: `/api/topup` for development (100 pts injection)
 - Admin routes: submission review, promotion approval/rejection, user search, manual credit, payment approval
 - Serve static files: mobile app build at `/`
 
 **Key Files:**
-- `backend/server.js` — Main server (single file, all routes)
+- `backend/src/index.js` — Express app setup and route mounting
+- `backend/src/routes/*.js` — Route modules (auth, users, tasks, payments, referrals, transactions, promotions, admin)
+- `backend/src/middleware/*.js` — Auth and rate limit middleware
+- `backend/src/lib/supabase.js` — Supabase client singleton
 - `backend/.env` — Environment config
 - `backend/package.json` — Dependencies
 
-**Dependencies:** express, jsonwebtoken, bcryptjs, cors, helmet, morgan, @supabase/supabase-js, dotenv
+**Dependencies:** express, jsonwebtoken, cors, helmet, morgan, @supabase/supabase-js, dotenv, express-rate-limit
 
 **Constraints:**
-- No Supabase Auth. Pure SQL via Supabase client.
-- No RPCs. Direct SQL invocations only.
+- Auth is Supabase Auth. Backend only verifies JWTs — no signup/login/password logic.
+- Points mutations use `credit_points` RPC for atomicity.
 - Immutable transaction ledger — never delete or mutate past records.
-- Admin is hardcoded: `admin@subko.app` / `admin123` (no `admin_users` table)
+- Admin is determined by email check: `admin@subko.app` or `ADMIN_EMAIL` env var.
 
 ---
 
@@ -67,10 +69,10 @@
 - `mobile-app/assets/` — QR code images for UPI payment
 
 **Constraints:**
-- Timer is cosmetic only — server validates elapsed time on submit
+- Timer is cosmetic only — server validates elapsed time on submit with 24-hour session expiration
 - No hardcoded API URLs in screens; use `config.ts`
 - Screenshots are uploaded to Supabase Storage; SHA-256 hash computed client-side via `expo-crypto`
-- `SUPABASE_ANON_KEY` in config.ts is actually a service_role key (must be replaced with anon key for production)
+- `SUPABASE_ANON_KEY` in config.ts is the anon key (safe for client-side use)
 
 ---
 
@@ -79,11 +81,11 @@
 
 **Responsibilities:**
 - Schema design for all 10 tables:
-  - `users` — email, username, hashed_password, points, referral_code, referred_by, status (active/banned)
+  - `users` — id (UUID, matches auth.users), email, username, points, referral_code, referred_by, status (active/banned)
   - `tasks` — title, video_url, reward_points, is_vip, required_watch_time, mcq_question, mcq_options, mcq_answer
   - `task_sessions` — user_id, task_id, started_at (server-side timer tracking)
   - `submissions` — user_id, task_id, screenshot_url, image_hash, mcq_answer, status (pending/approved/rejected)
-  - `transactions` — user_id, type (earning/topup/reward/promotion/refund), amount, description (immutable ledger)
+  - `transactions` — user_id, type (earn/spend/topup/reward/refund), amount, description (immutable ledger)
   - `promotions` — user_id, title, video_url, platform, mcq_question, mcq_options, mcq_answer, status
   - `referrals` — referrer_id, referred_id, rewarded (boolean)
   - `logs` — event, details (JSONB) for abuse tracking
@@ -96,8 +98,8 @@
 - `supabase_schema.sql` — Full schema definition with SQL functions
 
 **Constraints:**
-- Supabase is used as plain PostgreSQL + Storage bucket only
-- No Supabase Auth, no Supabase RLS, no Supabase Edge Functions
+- Supabase Auth is used for authentication. RLS policies are enabled on users, tasks, submissions, and transactions tables.
+- No Supabase Edge Functions
 - All queries are raw SQL via `@supabase/supabase-js` client
 
 ---
@@ -111,7 +113,8 @@
 - **MCQ Verification:** Server checks submitted answer against task's `mcq_answer`.
 
 **Key Touch Points:**
-- `backend/server.js` — hash checks, timer validation, MCQ verification
+- `backend/src/routes/tasks.js` — hash checks, timer validation, MCQ verification
+- `backend/src/routes/admin.js` — submission approval with referral hook
 - `mobile-app/screens/TaskScreen.tsx` — client-side hash computation
 - `supabase_schema.sql` — `logs` table for abuse tracking
 
@@ -123,16 +126,15 @@
 ---
 
 ### 5. Payments Agent
-**Scope:** Payment flow — UPI-based manual payments and mock top-up.
+**Scope:** Payment flow — UPI-based manual payments.
 
 **Responsibilities:**
-- **Production Flow:** User pays via UPI (QR code or app deep-link), uploads payment screenshot and UTR number via `/api/payments/manual`. Admin reviews in mobile app AdminScreen and approves, which credits coins to user.
-- **Development Flow:** Mock `/api/topup` endpoint instantly injects 100 coins.
+- **Production Flow:** User pays via UPI (QR code or app deep-link), uploads payment screenshot and UTR number via `/api/payments/manual`. Admin reviews in mobile app AdminScreen and approves, which credits coins to user atomically via `credit_points` RPC.
 - `payment_requests` table: tracks screenshots, UTR numbers, admin review status
 - Idempotency: payments are reviewed manually, no automatic double-credit risk
 
 **Key Touch Points:**
-- `backend/server.js` — `/api/payments/manual`, `/api/admin/payments/:id/approve`, `/api/topup`
+- `backend/src/routes/payments.js` — `/api/payments/manual`, `/api/admin/payments/:id/approve`
 - `mobile-app/screens/WalletScreen.tsx` — UPI payment UI, QR code, screenshot upload
 - `mobile-app/screens/AdminScreen.tsx` — payment approval tab
 - `mobile-app/assets/upi-qr.jpg` — QR code image
@@ -154,7 +156,7 @@
 - Mobile UI: displays real referral code from API, clipboard copy
 
 **Key Touch Points:**
-- `backend/server.js` — approval workflow referral hook (50 pts)
+- `backend/src/routes/admin.js` — approval workflow referral hook (50 pts)
 - `mobile-app/screens/ReferralScreen.tsx` — displays real referral code
 - `mobile-app/screens/ProfileScreen.tsx` — referral code with copy button
 - `supabase_schema.sql` — `referrals` table
@@ -171,7 +173,7 @@
 - Mobile app build output at `mobile-app/dist/`
 
 **Key Touch Points:**
-- `backend/server.js` — `express.static` serving mobile build
+- `backend/src/index.js` — `express.static` serving mobile build
 - `mobile-app/dist/` — built frontend assets
 
 **Constraints:**
@@ -182,11 +184,12 @@
 
 ## Cross-Agent Rules
 
-1. **No Supabase Auth anywhere.** Auth is 100% custom JWT + BcryptJS.
+1. **Auth is Supabase Auth.** Backend only verifies JWTs — no custom login/signup/password logic.
 2. **Server is always the truth.** Client timers are cosmetic only.
 3. **Transactions are immutable.** Never UPDATE or DELETE from the `transactions` table — only INSERT.
 4. **Compliance:** No fake engagement. Tasks are video discovery + qualitative feedback only.
 5. **Banned users** must be force-redirected to BannedScreen on any 403 response.
-6. **All monetary values** are in points (coins). 1 INR = 1 Point. 49 pts = 1 promotion. 100 pts = 1 top-up.
+6. **All monetary values** are in points (coins). 1 INR = 1 Point. 49 pts = 1 promotion.
 7. **Referral reward** is 50 points, credited only after the referred user's first approved task.
-8. **Admin is hardcoded** as `admin@subko.app` / `admin123` — no `admin_users` table.
+8. **Admin is determined by email** (`admin@subko.app` or `ADMIN_EMAIL` env var) — no `admin_users` table.
+9. **Points mutations must be atomic.** Use `credit_points` RPC — never read-then-write.

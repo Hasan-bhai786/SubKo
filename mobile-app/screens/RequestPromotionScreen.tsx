@@ -1,78 +1,102 @@
 import React, { useState, useEffect } from 'react';
 import {
-    View, Text, StyleSheet, SafeAreaView, ScrollView,
-    TextInput, TouchableOpacity, Alert, Platform, ActivityIndicator
+    View, Text, StyleSheet, ScrollView,
+    TouchableOpacity, Alert, Platform, ActivityIndicator, Animated,
+    RefreshControl,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { Ionicons } from '@expo/vector-icons';
 import axios from 'axios';
 import useAuthStore from '../store/useAuthStore';
 import { API_URL } from '../config';
+import { colors, typography, spacing, radii, shadows, fontFamily } from '../theme/designSystem';
+import { AnimatedPressable, StaggeredItem } from '../theme/animations';
+import { AppTextInput, InputBox } from '../theme/inputs';
+import { COPY } from '../theme/copy';
+import { LinearGradient } from 'expo-linear-gradient';
+import Y2KNote from '../theme/Y2KNote';
+import Y2KAlertPopup from '../theme/Y2KAlertPopup';
 
-const COST = 49;
-
-const INSTRUCTIONS = [
-    '📹 Upload a minimum 3-minute video on your channel',
-    '🔤 Choose a word that is repeated multiple times in the video',
-    '✅ Use that word as the correct MCQ answer',
-    '🚫 Out of 4 options, only 1 should be correct',
-    '❌ Users who select wrong answer will not receive any coins',
-];
+const COST = COPY.promotionCost;
+const INSTRUCTIONS = COPY.promote.requirements;
 
 export default function RequestPromotionScreen({ navigation }: any) {
     const { token, updateUser } = useAuthStore();
     const [livePoints, setLivePoints] = useState<number | null>(null);
-    const [loadingPoints, setLoadingPoints] = useState(true);
-
-    // Step 1 state
     const [step, setStep] = useState(1);
-    const [channelLink, setChannelLink] = useState('');
     const [platform, setPlatform] = useState<'youtube' | 'instagram'>('youtube');
-
-    // Step 2 MCQ state
+    const [isVip, setIsVip] = useState(false);
+    const [channelLink, setChannelLink] = useState('');
     const [mcqQuestion, setMcqQuestion] = useState('');
     const [options, setOptions] = useState(['', '', '', '']);
     const [correctIndex, setCorrectIndex] = useState<number | null>(null);
+    const [submitting, setSubmitting] = useState(false);
+    const [showSuccessPopup, setShowSuccessPopup] = useState(false);
 
-    // Fetch fresh points each time screen is focused
+    const [refreshing, setRefreshing] = useState(false);
+    const currentCost = isVip ? COPY.promote.premiumCost : COPY.promotionCost;
+
+    const handlePopupClose = () => {
+        setShowSuccessPopup(false);
+        navigation.goBack();
+    };
+
+    const onRefresh = async () => {
+        setRefreshing(true);
+        try {
+            const res = await axios.get(`${API_URL}/api/users/me`, {
+                headers: { Authorization: `Bearer ${token}` }
+            });
+            setLivePoints(res.data.points);
+            updateUser({ points: res.data.points });
+        } catch (e) { }
+        setRefreshing(false);
+    };
+
     useEffect(() => {
         const fetchBalance = async () => {
             try {
-                setLoadingPoints(true);
                 const res = await axios.get(`${API_URL}/api/users/me`, {
                     headers: { Authorization: `Bearer ${token}` }
                 });
                 setLivePoints(res.data.points);
                 updateUser({ points: res.data.points });
-            } catch (e) {
-                console.error('Failed to fetch balance', e);
-            } finally {
-                setLoadingPoints(false);
-            }
+            } catch (e) { }
         };
+        fetchBalance();
         const unsub = navigation.addListener('focus', fetchBalance);
         return unsub;
     }, [navigation, token]);
 
+    const fadeAnim = React.useRef(new Animated.Value(0)).current;
+    const slideAnim = React.useRef(new Animated.Value(16)).current;
+
+    useEffect(() => {
+        Animated.parallel([
+            Animated.timing(fadeAnim, { toValue: 1, duration: 500, useNativeDriver: true }),
+            Animated.spring(slideAnim, { toValue: 0, friction: 6, tension: 100, useNativeDriver: true }),
+        ]).start();
+    }, [step]);
+
     const canProceed = () => {
-        const points = livePoints ?? 0;
-        if (points < COST) {
-            Alert.alert(
-                'Insufficient Points',
-                `You only have ${points} points. You need ${COST} to promote a channel.\n\nEarn more by completing tasks, or buy points from the Wallet screen.`
-            );
+        if ((livePoints ?? 0) < currentCost) {
+            Alert.alert('Insufficient Points', `You need ${currentCost} points to promote.`);
             return false;
         }
         if (!channelLink.trim()) {
-            Alert.alert('Error', 'Please enter your channel or profile link.');
+            Alert.alert('Error', 'Please enter your link.');
             return false;
         }
         return true;
     };
 
     const handleSubmit = async () => {
+        if (submitting) return;
         if (!mcqQuestion.trim()) return Alert.alert('Error', 'Please enter your MCQ question.');
         if (options.some(o => !o.trim())) return Alert.alert('Error', 'Please fill all 4 options.');
         if (correctIndex === null) return Alert.alert('Error', 'Please select the correct answer.');
 
+        setSubmitting(true);
         try {
             await axios.post(`${API_URL}/api/promotions/request`, {
                 title: `${platform === 'youtube' ? 'YouTube' : 'Instagram'} Channel Promotion`,
@@ -80,225 +104,633 @@ export default function RequestPromotionScreen({ navigation }: any) {
                 mcqQuestion,
                 mcqOptions: options,
                 mcqAnswer: options[correctIndex],
+                isVip,
+                platform
             }, { headers: { Authorization: `Bearer ${token}` } });
 
-            Alert.alert('🎉 Success!', 'Your promotion has been submitted for review. Once approved, it will appear in the task list!', [
-                { text: 'Great!', onPress: () => navigation.goBack() }
-            ]);
+            setShowSuccessPopup(true);
         } catch (error: any) {
             Alert.alert('Failed', error.response?.data?.error || error.message);
+        } finally {
+            setSubmitting(false);
         }
     };
 
     return (
-        <SafeAreaView style={styles.container}>
-            <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
-                {/* Header */}
+        <SafeAreaView style={styles.screen}>
+            <View style={styles.container}>
                 <View style={styles.header}>
-                    <Text style={styles.title}>Promote{'\n'}Channel</Text>
-                    <View>
-                        <View style={styles.costPill}>
-                            <Text style={styles.costPillTxt}>Cost: {COST} 🪙</Text>
-                        </View>
-                        <View style={[styles.costPill, { backgroundColor: loadingPoints ? '#EEE' : (livePoints ?? 0) >= COST ? '#A1F480' : '#FFB4B4', marginTop: 6 }]}>
-                            {loadingPoints
-                                ? <ActivityIndicator size="small" color="#666" />
-                                : <Text style={styles.costPillTxt}>Balance: {livePoints} 🪙</Text>
-                            }
-                        </View>
+                    <Text style={styles.headerTitle}>{COPY.promote.title}</Text>
+                    <View style={styles.coinsBadge}>
+                        <Y2KNote size={14} style={{ marginRight: 6 }} />
+                        <Text style={styles.coinsText}>{(livePoints ?? 0).toLocaleString()}</Text>
                     </View>
                 </View>
 
-                {/* Progress Steps */}
-                <View style={styles.stepsRow}>
-                    <View style={[styles.stepDot, step >= 1 && styles.stepDotActive]}>
-                        <Text style={[styles.stepDotTxt, step >= 1 && styles.stepDotTxtActive]}>1</Text>
-                    </View>
-                    <View style={[styles.stepLine, step >= 2 && styles.stepLineActive]} />
-                    <View style={[styles.stepDot, step >= 2 && styles.stepDotActive]}>
-                        <Text style={[styles.stepDotTxt, step >= 2 && styles.stepDotTxtActive]}>2</Text>
-                    </View>
-                </View>
+                <Animated.View style={[styles.content, { opacity: fadeAnim, transform: [{ translateY: slideAnim }] }]}>
+                    <ScrollView
+                        showsVerticalScrollIndicator={false}
+                        contentContainerStyle={styles.scrollContent}
+                        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.black} />}
+                    >
+                        {step === 1 ? (
+                            <>
+                                {/* BUG Currency Note */}
+                                <View style={styles.noteOuter}>
+                                    {/* Left Stub — dark band */}
+                                    <View style={styles.noteStub}>
+                                        <Text style={styles.noteStubText}>B{"\n"}U{"\n"}G</Text>
+                                        <Text style={styles.noteStubSub}>NOTE</Text>
+                                    </View>
 
-                {step === 1 && (
-                    <View style={styles.stepContainer}>
-                        <Text style={styles.stepTitle}>Step 1: Your Channel Link</Text>
-                        <Text style={styles.stepSubtitle}>Choose your platform and enter your channel or profile link.</Text>
+                                    {/* Dashed perforation */}
+                                    <View style={styles.notePerf}>
+                                        {Array.from({ length: 10 }).map((_, i) => (
+                                            <View key={i} style={styles.notePerfDot} />
+                                        ))}
+                                    </View>
 
-                        {/* Platform Toggle */}
-                        <View style={styles.platformRow}>
-                            <TouchableOpacity
-                                style={[styles.platformBtn, platform === 'youtube' && styles.platformBtnActive]}
-                                onPress={() => setPlatform('youtube')}
-                            >
-                                <Text style={[styles.platformTxt, platform === 'youtube' && styles.platformTxtActive]}>▶️ YouTube</Text>
-                            </TouchableOpacity>
-                            <TouchableOpacity
-                                style={[styles.platformBtn, platform === 'instagram' && styles.platformBtnActive]}
-                                onPress={() => setPlatform('instagram')}
-                            >
-                                <Text style={[styles.platformTxt, platform === 'instagram' && styles.platformTxtActive]}>📸 Instagram</Text>
-                            </TouchableOpacity>
-                        </View>
+                                    {/* Main note body */}
+                                    <View style={styles.noteBody}>
+                                        {/* Header row */}
+                                        <View style={styles.noteBodyHeader}>
+                                            <Text style={styles.noteBodyBrand}>SubKo Platform</Text>
+                                            <Text style={styles.noteSerial}>#{String(COST).padStart(4, '0')}</Text>
+                                        </View>
 
-                        <TextInput
-                            style={[
-                                styles.input,
-                                Platform.OS === 'web' && ({
-                                    userSelect: 'text',
-                                    WebkitUserSelect: 'text',
-                                    cursor: 'text',
-                                    outline: 'none',
-                                } as any)
-                            ]}
-                            placeholder={platform === 'youtube' ? 'https://youtube.com/@yourchannel' : 'https://instagram.com/yourprofile'}
-                            placeholderTextColor="rgba(0,0,0,0.4)"
-                            value={channelLink}
-                            onChangeText={setChannelLink}
-                            autoCapitalize="none"
-                            autoCorrect={false}
-                            spellCheck={false}
-                            editable={true}
-                            contextMenuHidden={false}
-                        />
+                                        {/* Big denomination */}
+                                        <View style={styles.noteDenomRow}>
+                                            <Text style={styles.noteDenom}>{currentCost}</Text>
+                                            <View style={styles.noteStack}>
+                                                <Text style={styles.noteBugLabel}>BUG</Text>
+                                                <Text style={styles.noteNoteLabel}>{isVip ? 'Premium' : 'Standard'}</Text>
+                                                <View style={styles.noteInrBadge}>
+                                                    <Text style={styles.noteInrText}>≈ ₹{currentCost} INR</Text>
+                                                </View>
+                                            </View>
+                                        </View>
 
-                        {/* Instructions Box */}
-                        <View style={styles.instructionBox}>
-                            <Text style={styles.instructionTitle}>📋 Important Instructions</Text>
-                            {INSTRUCTIONS.map((item, i) => (
-                                <Text key={i} style={styles.instructionItem}>{item}</Text>
-                            ))}
-                        </View>
+                                        {/* Footer */}
+                                        <Text style={styles.noteFooter}>One {isVip ? 'VIP Banner' : 'Promotion'} Campaign</Text>
 
-                        <TouchableOpacity
-                            style={styles.nextBtn}
-                            onPress={() => canProceed() && setStep(2)}
-                            activeOpacity={0.85}
-                        >
-                            <Text style={styles.nextBtnTxt}>Next: Create MCQ →</Text>
-                        </TouchableOpacity>
-                    </View>
-                )}
-
-                {step === 2 && (
-                    <View style={styles.stepContainer}>
-                        <Text style={styles.stepTitle}>Step 2: Create Your MCQ</Text>
-                        <Text style={styles.stepSubtitle}>Create a question that proves users actually watched your video.</Text>
-
-                        <TextInput
-                            style={[
-                                styles.input, styles.textArea,
-                                Platform.OS === 'web' && ({ userSelect: 'text', WebkitUserSelect: 'text', cursor: 'text', outline: 'none' } as any)
-                            ]}
-                            placeholder="e.g., Watch my latest video for 3 minutes. Which word was repeated the most?"
-                            placeholderTextColor="rgba(0,0,0,0.4)"
-                            value={mcqQuestion}
-                            onChangeText={setMcqQuestion}
-                            multiline
-                            numberOfLines={3}
-                            editable={true}
-                            contextMenuHidden={false}
-                        />
-
-                        <Text style={styles.optionsLabel}>Answer Options (tap to mark correct)</Text>
-                        {options.map((opt, i) => (
-                            <TouchableOpacity
-                                key={i}
-                                style={[styles.optionRow, correctIndex === i && styles.optionRowCorrect]}
-                                onPress={() => setCorrectIndex(i)}
-                                activeOpacity={0.85}
-                            >
-                                <View style={[styles.optionCircle, correctIndex === i && styles.optionCircleActive]}>
-                                    <Text style={[styles.optionCircleTxt, correctIndex === i && styles.optionCircleTxtActive]}>
-                                        {String.fromCharCode(65 + i)}
-                                    </Text>
+                                        {/* Ghost watermark B */}
+                                        <Text style={styles.noteWatermark}>B</Text>
+                                    </View>
                                 </View>
-                                <TextInput
-                                    style={[
-                                        styles.optionInput,
-                                        Platform.OS === 'web' && ({ userSelect: 'text', WebkitUserSelect: 'text', cursor: 'text' } as any)
-                                    ]}
-                                    placeholder={`Option ${String.fromCharCode(65 + i)}`}
-                                    placeholderTextColor="rgba(0,0,0,0.3)"
-                                    value={opt}
-                                    editable={true}
-                                    contextMenuHidden={false}
-                                    onChangeText={(text) => {
-                                        const newOpts = [...options];
-                                        newOpts[i] = text;
-                                        setOptions(newOpts);
-                                    }}
-                                />
-                                {correctIndex === i && <Text style={styles.correctTag}>✓ Correct</Text>}
-                            </TouchableOpacity>
-                        ))}
 
-                        <View style={styles.btnRow}>
-                            <TouchableOpacity style={styles.backBtn} onPress={() => setStep(1)}>
-                                <Text style={styles.backBtnTxt}>Back</Text>
-                            </TouchableOpacity>
-                            <TouchableOpacity style={styles.submitBtn} onPress={handleSubmit} activeOpacity={0.85}>
-                                <Text style={styles.submitBtnTxt}>Submit & Pay {COST} 🪙</Text>
-                            </TouchableOpacity>
-                        </View>
-                    </View>
-                )}
-            </ScrollView>
+                                {/* Platform Selector */}
+                                <Text style={styles.sectionLabel}>{COPY.promote.platformLabel}</Text>
+                                <View style={{ flexDirection: 'row', gap: spacing[3], marginBottom: spacing[6] }}>
+                                    <AnimatedPressable
+                                        style={[
+                                            styles.platformCard,
+                                            platform === 'youtube' && { borderColor: '#FF0000', backgroundColor: colors.white }
+                                        ]}
+                                        onPress={() => setPlatform('youtube')}
+                                        scaleTo={0.97}
+                                    >
+                                        <Ionicons name="logo-youtube" size={20} color={platform === 'youtube' ? '#FF0000' : colors.textMuted} />
+                                        <Text style={[styles.platformCardText, platform === 'youtube' && { color: colors.black }]}>YouTube</Text>
+                                    </AnimatedPressable>
+                                    <AnimatedPressable
+                                        style={[
+                                            styles.platformCard,
+                                            platform === 'instagram' && { borderColor: '#E1306C', backgroundColor: colors.white }
+                                        ]}
+                                        onPress={() => setPlatform('instagram')}
+                                        scaleTo={0.97}
+                                    >
+                                        <Ionicons name="logo-instagram" size={20} color={platform === 'instagram' ? '#E1306C' : colors.textMuted} />
+                                        <Text style={[styles.platformCardText, platform === 'instagram' && { color: colors.black }]}>Instagram</Text>
+                                    </AnimatedPressable>
+                                </View>
+
+                                {/* Tier Selector */}
+                                <Text style={styles.sectionLabel}>Promotion Tier</Text>
+                                <View style={{ gap: spacing[3], marginBottom: spacing[6] }}>
+                                    <AnimatedPressable
+                                        style={[
+                                            styles.tierCard,
+                                            !isVip && { borderColor: colors.black, backgroundColor: colors.white }
+                                        ]}
+                                        onPress={() => setIsVip(false)}
+                                        scaleTo={0.98}
+                                    >
+                                        <View style={styles.tierCardLeft}>
+                                            <Ionicons name="star-outline" size={24} color={!isVip ? colors.black : colors.textMuted} />
+                                            <View>
+                                                <Text style={[styles.tierTitle, !isVip && { color: colors.black }]}>{COPY.promote.standardLabel}</Text>
+                                                <Text style={styles.tierDesc}>Normal visibility feed</Text>
+                                            </View>
+                                        </View>
+                                        <Text style={[styles.tierPrice, !isVip && { color: colors.black }]}>{COPY.promotionCost} BUG's</Text>
+                                    </AnimatedPressable>
+
+                                    <AnimatedPressable
+                                        style={[
+                                            styles.tierCard,
+                                            isVip && { borderColor: colors.peach, backgroundColor: '#16120F' }
+                                        ]}
+                                        onPress={() => setIsVip(true)}
+                                        scaleTo={0.98}
+                                    >
+                                        <View style={styles.tierCardLeft}>
+                                            <Ionicons name="sparkles" size={24} color={isVip ? colors.peach : colors.textMuted} />
+                                            <View>
+                                                <Text style={[styles.tierTitle, isVip && { color: colors.white }]}>{COPY.promote.vipLabel}</Text>
+                                                <Text style={[styles.tierDesc, isVip && { color: 'rgba(255,255,255,0.7)' }]}>Top sliding banner placement</Text>
+                                            </View>
+                                        </View>
+                                        <Text style={[styles.tierPrice, isVip && { color: colors.peach }]}>{COPY.promote.premiumCost} BUG's</Text>
+                                    </AnimatedPressable>
+                                </View>
+
+                                {/* Link Input */}
+                                <Text style={styles.sectionLabel}>Paste your {platform === 'youtube' ? 'YouTube' : 'Instagram'} URL</Text>
+                                <InputBox style={{ marginBottom: spacing[4] }}>
+                                    <Ionicons name={platform === 'youtube' ? 'logo-youtube' : 'logo-instagram'} size={18} color={platform === 'youtube' ? "#FF0000" : "#E1306C"} style={{ marginRight: spacing[3] }} />
+                                    <AppTextInput
+                                        variant="flat"
+                                        style={styles.input}
+                                        placeholder={platform === 'youtube' ? "https://www.youtube.com/watch?v=..." : "https://www.instagram.com/p/..."}
+                                        value={channelLink}
+                                        onChangeText={setChannelLink}
+                                        autoCapitalize="none"
+                                    />
+                                </InputBox>
+
+                                {/* Requirements (How it works style) */}
+                                <Text style={styles.sectionTitle}>Promotion Guidelines</Text>
+                                <View style={styles.stepsWrap}>
+                                    {[
+                                        { num: '1', color: colors.charcoal, title: 'Real Discovery', desc: 'Legitimate video discovery & feedback only' },
+                                        { num: '2', color: colors.lavender, title: 'No Manipulation', desc: 'No fake likes, subs, or comments' },
+                                        { num: '3', color: colors.lime, title: 'Manual Approval', desc: 'Admin reviews every promotion request' },
+                                    ].map((step, i) => (
+                                        <View key={i} style={styles.step}>
+                                            <View style={[styles.stepNum, { backgroundColor: step.color }]}>
+                                                <Text style={[
+                                                    styles.stepNumText,
+                                                    { color: step.color === colors.charcoal ? colors.white : colors.black }
+                                                ]}>
+                                                    {step.num}
+                                                </Text>
+                                            </View>
+                                            <View style={styles.stepContent}>
+                                                <Text style={styles.stepTitle}>{step.title}</Text>
+                                                <Text style={styles.stepDesc}>{step.desc}</Text>
+                                            </View>
+                                        </View>
+                                    ))}
+                                </View>
+
+                                <AnimatedPressable
+                                    style={[styles.mainBtn, { backgroundColor: colors.lavender }]}
+                                    onPress={() => canProceed() && setStep(2)}
+                                >
+                                    <Text style={[styles.mainBtnText, { color: colors.black }]}>Continue</Text>
+                                </AnimatedPressable>
+                            </>
+                        ) : (
+                            <>
+                                {/* MCQ Question */}
+                                <Text style={styles.sectionLabel}>{COPY.promote.mcqLabel}</Text>
+                                <InputBox multiline style={{ marginBottom: spacing[6] }}>
+                                    <AppTextInput
+                                        variant="multiline"
+                                        style={styles.textArea}
+                                        placeholder="Enter your question..."
+                                        multiline
+                                        value={mcqQuestion}
+                                        onChangeText={setMcqQuestion}
+                                    />
+                                </InputBox>
+
+                                <Text style={styles.sectionLabel}>Options (Select Correct)</Text>
+                                {options.map((opt, i) => (
+                                    <View key={i} style={[styles.optRow, correctIndex === i && styles.optRowActive]}>
+                                        <TouchableOpacity
+                                            style={[styles.checkbox, correctIndex === i && styles.checkboxActive]}
+                                            onPress={() => setCorrectIndex(i)}
+                                        >
+                                            {correctIndex === i && <Ionicons name="checkmark" size={14} color={colors.white} />}
+                                        </TouchableOpacity>
+                                        <InputBox style={styles.optInputBox}>
+                                            <AppTextInput
+                                                variant="flat"
+                                                style={styles.optInput}
+                                                placeholder={`Option ${i + 1}`}
+                                                value={opt}
+                                                onChangeText={t => {
+                                                    const n = [...options]; n[i] = t; setOptions(n);
+                                                }}
+                                            />
+                                        </InputBox>
+                                    </View>
+                                ))}
+
+                                <View style={styles.footerRow}>
+                                    <TouchableOpacity style={styles.backBtnTxt} onPress={() => setStep(1)}>
+                                        <Text style={styles.backBtnText}>Back</Text>
+                                    </TouchableOpacity>
+                                    <AnimatedPressable
+                                        style={[styles.mainBtn, { flex: 2, backgroundColor: colors.lime }]}
+                                        onPress={handleSubmit}
+                                        disabled={submitting}
+                                    >
+                                        {submitting ? (
+                                            <ActivityIndicator color={colors.black} />
+                                        ) : (
+                                            <Text style={[styles.mainBtnText, { color: colors.black }]}>{COPY.promote.payButton(currentCost)}</Text>
+                                        )}
+                                    </AnimatedPressable>
+                                </View>
+                            </>
+                        )}
+                    </ScrollView>
+                </Animated.View>
+            </View>
+
+            <Y2KAlertPopup
+                visible={showSuccessPopup}
+                onClose={handlePopupClose}
+                characterType="joyful"
+                title="Promotion Created!"
+                description="Congratulations! Your platform promotion has been successfully published. Creator watch-tasks are now live and active!"
+                actionText="Awesome!"
+            />
         </SafeAreaView>
     );
 }
 
 const styles = StyleSheet.create({
-    container: { flex: 1, backgroundColor: '#FDFDFD' },
-    scrollContent: { paddingBottom: 100 },
+    screen: { flex: 1, backgroundColor: colors.bgPrimary },
+    container: { flex: 1 },
+    content: { flex: 1 },
+    scrollContent: { paddingHorizontal: spacing[6], paddingTop: spacing[2], paddingBottom: 100 },
+    header: {
+        flexDirection: 'row',
+        justifyContent: 'space-between',
+        alignItems: 'center',
+        paddingVertical: spacing[4],
+        paddingHorizontal: spacing[4],
+    },
+    backBtn: { width: 44, height: 44, justifyContent: 'center', alignItems: 'center' },
+    iconBtn: {
+        width: 44,
+        height: 44,
+        borderRadius: radii.sm,
+        backgroundColor: colors.white,
+        justifyContent: 'center',
+        alignItems: 'center',
+        ...shadows.sm,
+    },
+    coinsBadge: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        backgroundColor: colors.white,
+        paddingHorizontal: spacing[3],
+        paddingVertical: spacing[1.5],
+        borderRadius: radii.lg,
+        ...shadows.sm,
+    },
+    coinGold: {
+        width: 12,
+        height: 12,
+        borderRadius: 6,
+        backgroundColor: colors.yellow,
+        borderWidth: 1.5,
+        borderColor: colors.black,
+        marginRight: 6,
+    },
+    coinsText: {
+        fontFamily,
+        fontSize: typography.size.sm,
+        fontWeight: typography.weight.bold,
+        color: colors.black,
+    },
+    headerTitle: {
+        fontSize: 24,
+        fontWeight: typography.weight.bold,
+        color: colors.textPrimary,
+    },
+    /* ── BUG Note Card ─────────────────────────── */
+    noteOuter: {
+        flexDirection: 'row',
+        borderRadius: radii.xl,
+        borderWidth: 1.5,
+        borderColor: '#16120F',
+        overflow: 'hidden',
+        marginBottom: spacing[6],
+        ...shadows.md,
+    },
+    noteStub: {
+        width: 44,
+        backgroundColor: '#1C3D0A',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        paddingTop: spacing[4],
+        paddingBottom: spacing[3],
+    },
+    noteStubText: {
+        fontFamily,
+        fontSize: 13,
+        fontWeight: '900',
+        color: '#C2F687',
+        letterSpacing: 2,
+        textAlign: 'center',
+        lineHeight: 16,
+    },
+    noteStubSub: {
+        fontFamily,
+        fontSize: 7,
+        fontWeight: '700',
+        color: 'rgba(194,246,135,0.5)',
+        letterSpacing: 1.5,
+    },
+    notePerf: {
+        width: 14,
+        backgroundColor: '#C2F687',
+        alignItems: 'center',
+        justifyContent: 'space-evenly',
+        paddingVertical: spacing[2],
+        borderLeftWidth: 1,
+        borderRightWidth: 1,
+        borderStyle: 'dashed',
+        borderColor: 'rgba(22,18,15,0.2)',
+    },
+    notePerfDot: {
+        width: 4,
+        height: 4,
+        borderRadius: 2,
+        backgroundColor: 'rgba(22,18,15,0.18)',
+    },
+    noteBody: {
+        flex: 1,
+        backgroundColor: '#C2F687',
+        paddingHorizontal: spacing[4],
+        paddingTop: spacing[3],
+        paddingBottom: spacing[3],
+        position: 'relative',
+        overflow: 'hidden',
+        justifyContent: 'space-between',
+    },
+    noteBodyHeader: {
+        flexDirection: 'row',
+        justifyContent: 'space-between',
+        alignItems: 'center',
+    },
+    noteBodyBrand: {
+        fontFamily,
+        fontSize: 8,
+        fontWeight: '700',
+        color: 'rgba(22,18,15,0.4)',
+        letterSpacing: 0.8,
+        textTransform: 'uppercase',
+    },
+    noteSerial: {
+        fontFamily,
+        fontSize: 8,
+        fontWeight: '700',
+        color: 'rgba(22,18,15,0.35)',
+        letterSpacing: 1,
+    },
+    noteDenomRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: spacing[2],
+        marginTop: 4,
+    },
+    noteDenom: {
+        fontSize: 56,
+        fontWeight: '900',
+        color: '#16120F',
+        lineHeight: 58,
+        letterSpacing: -2,
+    },
+    noteStack: {
+        flexDirection: 'column',
+        justifyContent: 'center',
+        gap: 3,
+    },
+    noteBugLabel: {
+        fontSize: 16,
+        fontWeight: '900',
+        color: '#16120F',
+        letterSpacing: 1,
+    },
+    noteNoteLabel: {
+        fontSize: 11,
+        fontWeight: '600',
+        color: 'rgba(22,18,15,0.55)',
+        marginTop: -2,
+    },
+    noteInrBadge: {
+        marginTop: 4,
+        borderWidth: 1,
+        borderColor: 'rgba(22,18,15,0.3)',
+        borderRadius: 4,
+        paddingHorizontal: 5,
+        paddingVertical: 2,
+        alignSelf: 'flex-start',
+    },
+    noteInrText: {
+        fontSize: 8,
+        fontWeight: '700',
+        color: 'rgba(22,18,15,0.5)',
+        letterSpacing: 0.5,
+    },
+    noteFooter: {
+        fontFamily,
+        fontSize: 8,
+        fontWeight: '600',
+        color: 'rgba(22,18,15,0.35)',
+        letterSpacing: 0.5,
+        marginTop: 2,
+    },
+    noteWatermark: {
+        position: 'absolute',
+        right: -10,
+        bottom: -24,
+        fontSize: 120,
+        fontWeight: '900',
+        color: 'rgba(22,18,15,0.04)',
+    },
 
-    header: { padding: 20, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', paddingTop: Platform.OS === 'android' ? 40 : 20 },
-    title: { fontSize: 40, fontWeight: '900', color: '#000', lineHeight: 40, letterSpacing: -1 },
-    costPill: { backgroundColor: '#FFB4E4', paddingHorizontal: 14, paddingVertical: 8, borderRadius: 20 },
-    costPillTxt: { fontWeight: '900', color: '#000', fontSize: 14 },
+    sectionLabel: {
+        fontSize: typography.size.sm,
+        fontWeight: typography.weight.bold,
+        color: colors.textMuted,
+        marginBottom: spacing[3],
+        marginTop: spacing[4],
+    },
+    platformCard: {
+        flex: 1,
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'center',
+        backgroundColor: colors.white,
+        borderWidth: 2,
+        borderColor: colors.border,
+        borderRadius: radii.xl,
+        paddingVertical: spacing[3],
+        gap: spacing[2],
+        ...shadows.sm,
+    },
+    platformCardText: {
+        fontSize: typography.size.sm,
+        fontWeight: typography.weight.bold,
+        color: colors.textMuted,
+    },
+    tierCard: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        backgroundColor: colors.bgSecondary,
+        borderWidth: 2,
+        borderColor: colors.border,
+        borderRadius: radii.xl,
+        padding: spacing[4],
+        ...shadows.md,
+    },
+    tierCardLeft: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: spacing[3],
+    },
+    tierTitle: {
+        fontSize: typography.size.base,
+        fontWeight: typography.weight.bold,
+        color: colors.textMuted,
+        marginBottom: 2,
+    },
+    tierDesc: {
+        fontSize: typography.size.xs,
+        color: colors.textMuted,
+    },
+    tierPrice: {
+        fontSize: typography.size.base,
+        fontWeight: typography.weight.black,
+        color: colors.textMuted,
+    },
+    input: {
+        flex: 1,
+        fontSize: typography.size.base,
+        color: colors.textPrimary,
+    },
+    optInputBox: {
+        flex: 1,
+        minHeight: 48,
+    },
+    sectionTitle: {
+        fontSize: typography.size.sm,
+        fontWeight: typography.weight.bold,
+        color: colors.textPrimary,
+        marginBottom: spacing[4],
+        marginTop: spacing[6],
+    },
+    stepsWrap: { gap: spacing[4] },
+    step: {
+        flexDirection: 'row',
+        gap: spacing[4],
+        alignItems: 'flex-start',
+    },
+    stepNum: {
+        width: 32,
+        height: 32,
+        borderRadius: 16,
+        justifyContent: 'center',
+        alignItems: 'center',
+    },
+    stepNumText: {
+        fontSize: typography.size.sm,
+        fontWeight: typography.weight.bold,
+    },
+    stepContent: { flex: 1 },
+    stepTitle: {
+        fontSize: typography.size.base,
+        fontWeight: typography.weight.bold,
+        color: colors.textPrimary,
+        marginBottom: 2,
+    },
+    stepDesc: {
+        fontSize: typography.size.sm,
+        color: colors.textMuted,
+        lineHeight: 18,
+    },
+    mainBtn: {
+        height: 52,
+        borderRadius: radii.lg,
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: spacing[2],
+        marginTop: spacing[8],
+        ...shadows.md,
+    },
+    mainBtnText: {
+        fontSize: typography.size.base,
+        fontWeight: typography.weight.bold,
+    },
 
-    stepsRow: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 30, marginBottom: 20 },
-    stepDot: { width: 36, height: 36, borderRadius: 18, borderWidth: 2, borderColor: '#E0E0E0', justifyContent: 'center', alignItems: 'center', backgroundColor: '#FFF' },
-    stepDotActive: { backgroundColor: '#8B75F3', borderColor: '#8B75F3' },
-    stepDotTxt: { fontWeight: '900', color: '#CCC', fontSize: 14 },
-    stepDotTxtActive: { color: '#FFF' },
-    stepLine: { flex: 1, height: 2, backgroundColor: '#E0E0E0', marginHorizontal: 8 },
-    stepLineActive: { backgroundColor: '#8B75F3' },
+    // Text Area
+    textArea: {
+        backgroundColor: colors.white,
+        borderRadius: radii.lg,
+        padding: spacing[4],
+        height: 120,
+        textAlignVertical: 'top',
+        ...shadows.sm,
+        fontSize: typography.size.base,
+        color: colors.textPrimary,
+    },
 
-    stepContainer: { paddingHorizontal: 20 },
-    stepTitle: { fontSize: 22, fontWeight: '900', color: '#000', marginBottom: 6 },
-    stepSubtitle: { fontSize: 14, color: 'rgba(0,0,0,0.5)', fontWeight: '600', marginBottom: 20 },
-
-    platformRow: { flexDirection: 'row', gap: 12, marginBottom: 16 },
-    platformBtn: { flex: 1, padding: 14, borderRadius: 16, backgroundColor: '#F0F0F0', alignItems: 'center', borderWidth: 2, borderColor: 'transparent' },
-    platformBtnActive: { backgroundColor: '#EDE9FF', borderColor: '#8B75F3' },
-    platformTxt: { fontWeight: '800', color: '#888', fontSize: 14 },
-    platformTxtActive: { color: '#8B75F3' },
-
-    input: { backgroundColor: '#F5F5F5', color: '#000', minHeight: 60, borderRadius: 16, paddingHorizontal: 20, paddingVertical: 16, fontSize: 16, fontWeight: '600', marginBottom: 16, borderWidth: 1, borderColor: '#EBEBEB' },
-    textArea: { minHeight: 100, textAlignVertical: 'top' },
-
-    instructionBox: { backgroundColor: '#FFF8DC', borderRadius: 20, padding: 20, marginBottom: 20, borderWidth: 1, borderColor: '#FFE680' },
-    instructionTitle: { fontWeight: '900', color: '#000', fontSize: 16, marginBottom: 12 },
-    instructionItem: { color: 'rgba(0,0,0,0.7)', fontWeight: '600', fontSize: 13, lineHeight: 22 },
-
-    nextBtn: { backgroundColor: '#8B75F3', height: 65, borderRadius: 20, justifyContent: 'center', alignItems: 'center' },
-    nextBtnTxt: { color: '#FFF', fontSize: 18, fontWeight: '900' },
-
-    optionsLabel: { fontWeight: '800', color: '#000', fontSize: 15, marginBottom: 12 },
-
-    optionRow: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#F5F5F5', borderRadius: 16, padding: 12, marginBottom: 12, borderWidth: 2, borderColor: 'transparent', gap: 12 },
-    optionRowCorrect: { backgroundColor: '#EDFCE5', borderColor: '#A1F480' },
-    optionCircle: { width: 34, height: 34, borderRadius: 17, backgroundColor: '#DDD', justifyContent: 'center', alignItems: 'center' },
-    optionCircleActive: { backgroundColor: '#A1F480' },
-    optionCircleTxt: { fontWeight: '900', color: '#888', fontSize: 13 },
-    optionCircleTxtActive: { color: '#000' },
-    optionInput: { flex: 1, fontSize: 15, fontWeight: '700', color: '#000' },
-    correctTag: { color: '#2E8B00', fontWeight: '800', fontSize: 12 },
-
-    btnRow: { flexDirection: 'row', gap: 12, marginTop: 10 },
-    backBtn: { flex: 1, height: 65, borderRadius: 20, justifyContent: 'center', alignItems: 'center', backgroundColor: '#FFB4B4' },
-    backBtnTxt: { color: '#000', fontSize: 16, fontWeight: '800' },
-    submitBtn: { flex: 2, height: 65, borderRadius: 20, justifyContent: 'center', alignItems: 'center', backgroundColor: '#A1F480' },
-    submitBtnTxt: { color: '#000', fontSize: 16, fontWeight: '900' },
+    // Options
+    optRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        marginBottom: spacing[2],
+        gap: spacing[3],
+    },
+    optRowActive: {
+        borderWidth: 1,
+        borderColor: colors.peach + '40',
+    },
+    checkbox: {
+        width: 24,
+        height: 24,
+        borderRadius: 6,
+        borderWidth: 2,
+        borderColor: colors.border,
+        justifyContent: 'center',
+        alignItems: 'center',
+    },
+    checkboxActive: {
+        backgroundColor: colors.blue,
+        borderColor: colors.blue,
+    },
+    optInput: {
+        flex: 1,
+        fontSize: typography.size.sm,
+        color: colors.textPrimary,
+    },
+    footerRow: {
+        flexDirection: 'row',
+        gap: spacing[4],
+        marginTop: spacing[4],
+    },
+    backBtnTxt: {
+        flex: 1,
+        height: 52,
+        borderRadius: radii.lg,
+        justifyContent: 'center',
+        alignItems: 'center',
+        backgroundColor: colors.white,
+        ...shadows.sm,
+    },
+    backBtnText: {
+        fontSize: typography.size.base,
+        fontWeight: typography.weight.bold,
+        color: colors.textMuted,
+    },
 });

@@ -1,99 +1,182 @@
 import React, { useState } from 'react';
-import { View, Text, TextInput, TouchableOpacity, StyleSheet, Alert, SafeAreaView, KeyboardAvoidingView, Platform } from 'react-native';
+import {
+  View, Text, StyleSheet, Alert,
+  KeyboardAvoidingView, Platform, ScrollView, TouchableOpacity, Animated, StatusBar,
+} from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import axios from 'axios';
+import { Ionicons } from '@expo/vector-icons';
 import { supabase } from '../lib/supabase';
-
-
+import useAuthStore from '../store/useAuthStore';
+import { API_URL } from '../config';
+import { colors, spacing, animation, sharedStyles } from '../theme/designSystem';
+import { AnimatedPressable } from '../theme/animations';
+import {
+  AuthBackButton, AuthHeader, AuthInputField, AuthFooterLink,
+  authStyles, AuthDecorativeBg, useAuthEntrance,
+} from '../theme/authLayout';
+import { AppTextInput, InputBox, inputStyles } from '../theme/inputs';
+import { COPY } from '../theme/copy';
 
 export default function SignUpScreen({ navigation }: any) {
-    const [username, setUsername] = useState('');
-    const [email, setEmail] = useState('');
-    const [password, setPassword] = useState('');
-    const [referralCode, setReferralCode] = useState('');
-    const [loading, setLoading] = useState(false);
+  const [username, setUsername] = useState('');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [referralCode, setReferralCode] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const formAnim = useAuthEntrance(120);
 
+  const handleSignup = async () => {
+    if (!username || !email || !password) {
+      Alert.alert('Missing Info', 'Please fill in all fields.');
+      return;
+    }
+    setLoading(true);
+    try {
+      const { data, error } = await supabase.auth.signUp({
+        email,
+        password,
+        options: {
+          data: { username, referral_code_input: referralCode || null },
+        },
+      });
+      if (error) throw error;
 
-    const handleSignup = async () => {
-        if (!username || !email || !password) {
-            Alert.alert('Missing Info', 'Please fill in all fields.');
-            return;
-        }
-        setLoading(true);
+      if (data.session) {
+        let userData;
         try {
-            const { data, error } = await supabase.auth.signUp({
-                email,
-                password,
-                options: {
-                    data: {
-                        username,
-                        referral_code_input: referralCode || null,
-                    },
-                },
+          const res = await axios.get(`${API_URL}/api/users/me`, {
+            headers: { Authorization: `Bearer ${data.session.access_token}` },
+          });
+          userData = res.data;
+        } catch {
+          try {
+            await axios.post(`${API_URL}/api/auth/`, {
+              username,
+              referral_code_input: referralCode || undefined,
+            }, { headers: { Authorization: `Bearer ${data.session.access_token}` } });
+            const retryRes = await axios.get(`${API_URL}/api/users/me`, {
+              headers: { Authorization: `Bearer ${data.session.access_token}` },
             });
-            if (error) throw error;
-
-            const successMsg = data.session
-                ? 'Account created! Please log in.'
-                : 'Account created! Please check your email to confirm, then log in.';
-            if (Platform.OS === 'web') {
-                window.alert(successMsg);
-                navigation.navigate('Login');
-            } else {
-                Alert.alert('Success', successMsg, [
-                    { text: 'OK', onPress: () => navigation.navigate('Login') }
-                ]);
-            }
-        } catch (error: any) {
-            const errorMsg = error.message;
-            console.error('Signup error:', errorMsg);
-            if (Platform.OS === 'web') {
-                window.alert('Sign Up Failed: ' + errorMsg);
-            } else {
-                Alert.alert('Sign Up Failed', errorMsg);
-            }
-        } finally {
-            setLoading(false);
+            userData = retryRes.data;
+          } catch {
+            userData = {
+              id: data.session.user.id,
+              email: data.session.user.email || email.trim(),
+              username,
+              points: 0,
+              referral_code: data.session.user.id.replace(/-/g, '').toUpperCase(),
+              status: 'active' as const,
+            };
+          }
         }
-    };
+        useAuthStore.getState().setAuth(data.session.access_token, userData);
+        return;
+      }
 
-    return (
-        <SafeAreaView style={styles.container}>
-            <KeyboardAvoidingView style={styles.content} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
-                <View style={styles.headerContainer}>
+      Alert.alert('Success', 'Account created! Check your email to confirm, then log in.', [
+        { text: 'OK', onPress: () => navigation.navigate('Login') },
+      ]);
+    } catch (error: any) {
+      Alert.alert('Sign Up Failed', error.message);
+    } finally {
+      setLoading(false);
+    }
+  };
 
-                    <Text style={styles.title}>Create{'\n'}Account.</Text>
-                </View>
-                
-                <View style={styles.formContainer}>
-                    <TextInput style={[styles.input, Platform.OS === 'web' && { border: 'none', outline: 'none', boxShadow: 'none' } as any]} placeholderTextColor="rgba(255,255,255,0.7)" placeholder="Username" value={username} onChangeText={setUsername} autoCapitalize="none" />
-                    <TextInput style={[styles.input, Platform.OS === 'web' && { border: 'none', outline: 'none', boxShadow: 'none' } as any]} placeholderTextColor="rgba(255,255,255,0.7)" placeholder="Email Address" value={email} onChangeText={setEmail} autoCapitalize="none" keyboardType="email-address" />
-                    <TextInput style={[styles.input, Platform.OS === 'web' && { border: 'none', outline: 'none', boxShadow: 'none' } as any]} placeholderTextColor="rgba(255,255,255,0.7)" placeholder="Password" value={password} onChangeText={setPassword} secureTextEntry />
-                    <TextInput style={[styles.input, Platform.OS === 'web' && { border: 'none', outline: 'none', boxShadow: 'none' } as any]} placeholderTextColor="rgba(255,255,255,0.7)" placeholder="Referral Code (Optional)" value={referralCode} onChangeText={setReferralCode} autoCapitalize="characters" />
+  return (
+    <SafeAreaView style={sharedStyles.screen}>
+      <AuthDecorativeBg />
+      <KeyboardAvoidingView
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        style={styles.container}
+      >
+        <View style={styles.scrollContent}>
+          <AuthHeader title={COPY.auth.signUpTitle} />
 
-                    <TouchableOpacity style={[styles.button, loading && { opacity: 0.7 }]} onPress={handleSignup} activeOpacity={0.9} disabled={loading}>
-                        <Text style={styles.buttonText}>{loading ? 'Creating account...' : 'Sign Up'}</Text>
-                    </TouchableOpacity>
+          <Animated.View style={[styles.form, { opacity: formAnim.fade, transform: [{ translateY: formAnim.slide }] }]}>
+            <AuthInputField
+              label="Username"
+              icon="person-outline"
+              placeholder="Choose a username"
+              value={username}
+              onChangeText={setUsername}
+              autoCapitalize="none"
+              editable={!loading}
+              delay={160}
+            />
+            <AuthInputField
+              label="Email Address"
+              icon="mail-outline"
+              placeholder="you@example.com"
+              value={email}
+              onChangeText={setEmail}
+              keyboardType="email-address"
+              autoCapitalize="none"
+              editable={!loading}
+              delay={220}
+            />
 
-                    <TouchableOpacity 
-                        style={styles.linkButton} 
-                        onPress={() => navigation.navigate('Login')}
-                    >
-                        <Text style={styles.linkText}>Already have an account? Log in</Text>
-                    </TouchableOpacity>
-                </View>
-            </KeyboardAvoidingView>
-        </SafeAreaView>
-    );
+            <View style={authStyles.inputWrapper}>
+              <Text style={authStyles.inputLabel}>Password</Text>
+              <InputBox auth>
+                <Ionicons name="lock-closed-outline" size={20} color={colors.textMuted} style={inputStyles.icon} />
+                <AppTextInput
+                  variant="flat"
+                  style={authStyles.input}
+                  placeholder="Create a password"
+                  value={password}
+                  onChangeText={setPassword}
+                  secureTextEntry={!showPassword}
+                  editable={!loading}
+                />
+                <TouchableOpacity onPress={() => setShowPassword(!showPassword)} style={{ justifyContent: 'center' }}>
+                  <Ionicons name={showPassword ? 'eye-off-outline' : 'eye-outline'} size={20} color={colors.textMuted} />
+                </TouchableOpacity>
+              </InputBox>
+            </View>
+
+            <AuthInputField
+              label="Referral Code (Optional)"
+              icon="gift-outline"
+              placeholder="Enter referral code"
+              value={referralCode}
+              onChangeText={setReferralCode}
+              autoCapitalize="characters"
+              editable={!loading}
+              delay={280}
+            />
+
+            <AnimatedPressable
+              style={[authStyles.primaryBtn, loading && { opacity: 0.7 }]}
+              onPress={handleSignup}
+              disabled={loading}
+              scaleTo={animation.pressScale}
+            >
+              <Text style={authStyles.primaryBtnText}>{loading ? 'Creating...' : 'Create Account'}</Text>
+            </AnimatedPressable>
+          </Animated.View>
+
+          <AuthFooterLink
+            text="Already have an account?"
+            linkText="Sign In"
+            onPress={() => navigation.navigate('Login')}
+          />
+        </View>
+      </KeyboardAvoidingView>
+    </SafeAreaView>
+  );
 }
 
 const styles = StyleSheet.create({
-    container: { flex: 1, backgroundColor: '#8B5CF6', position: 'relative' },
-    content: { flex: 1, padding: 30, justifyContent: 'space-between', zIndex: 10, paddingBottom: 40, paddingTop: 40 },
-    headerContainer: { position: 'relative' },
-    title: { fontSize: 48, fontWeight: '900', color: '#FFFFFF', lineHeight: 48, letterSpacing: -1 }, 
-    formContainer: { gap: 15 },
-    input: { height: 60, borderRadius: 20, backgroundColor: 'rgba(255,255,255,0.2)', paddingHorizontal: 20, fontSize: 18, fontWeight: '700', color: '#FFFFFF' },
-    button: { backgroundColor: '#FFFFFF', height: 60, borderRadius: 30, justifyContent: 'center', alignItems: 'center', marginTop: 10 },
-    buttonText: { color: '#000000', fontSize: 17, fontWeight: '700' },
-    linkButton: { alignItems: 'center', marginTop: 10 },
-    linkText: { color: 'rgba(255,255,255,0.9)', fontSize: 16, fontWeight: '800' }
+  container: { flex: 1 },
+  scrollContent: {
+    paddingTop: Platform.OS === 'android' ? (StatusBar.currentHeight || 24) + spacing[4] : spacing[6],
+    paddingHorizontal: spacing[6],
+    paddingBottom: spacing[8],
+    flexGrow: 1,
+    justifyContent: 'center',
+  },
+  form: { gap: spacing[4] },
 });
